@@ -7,8 +7,11 @@ const { loadConfig } = require('../src/config');
 const { createCodesRepo } = require('../src/db/codesRepo');
 const {
   buildQrUrl,
+  buildUpiLink,
+  isValidUpiId,
   normalizeBaseUrl,
   sanitizeNextPath,
+  stripUpiAid,
   validateDestinationUrl,
 } = require('../src/utils/qr');
 const appModule = require('../src/app');
@@ -113,6 +116,10 @@ function createMockSupabase() {
             id: item.id,
             number: seq,
             name: item.name ?? null,
+            upi_id: item.upi_id ?? null,
+            upi_name: item.upi_name ?? null,
+            type: item.type || 'normal',
+            direct: Boolean(item.direct),
             destination: item.destination ?? null,
             locked: Boolean(item.locked),
             scan_count: Number(item.scan_count ?? 0),
@@ -945,4 +952,245 @@ test('Vercel entrypoint & config handle SUPABASE_SECRET_KEY, fallback, and missi
   const exportedApp = require('../src/app');
   assert.equal(typeof exportedApp, 'function');
   assert.equal(typeof exportedApp.handle, 'function');
+});
+
+test('UPI QR type selector: blank UPI flow, direct UPI QR immutability, set-by-number, and validation', async (t) => {
+  // Unit checks for UPI ID validation, aid= stripping, and link building
+  assert.equal(isValidUpiId('cafe.pay@okicici'), true);
+  assert.equal(isValidUpiId('invalid-upi'), false);
+  assert.equal(isValidUpiId('a@b'), false);
+  const badBuild = buildUpiLink({ upiId: 'shop@upi&aid=bad', upiName: 'My Shop' });
+  assert.equal(badBuild.valid, false);
+  const builtGood = buildUpiLink({ upiId: 'shop@upi', upiName: 'My Shop' });
+  assert.equal(builtGood.valid, true);
+  assert.equal(builtGood.destination, 'upi://pay?pa=shop@upi&pn=My%20Shop&cu=INR');
+  assert.equal(
+    stripUpiAid('upi://pay?pa=shop@upi&pn=My%20Shop&aid=secret&cu=INR'),
+    'upi://pay?pa=shop@upi&pn=My%20Shop&cu=INR'
+  );
+
+  const { server, baseUrl } = await startTestServer();
+  t.after(() => server.close());
+
+  const adminJar = new CookieJar();
+  const loginPage = await fetch(`${baseUrl}/login`);
+  adminJar.capture(loginPage);
+  const loginHtml = await loginPage.text();
+  const loginCsrf = loginHtml.match(/name="csrf-token" content="([^"]+)"/)[1];
+
+  const loginRes = await fetch(`${baseUrl}/login`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': loginCsrf,
+    },
+    body: JSON.stringify({ password: 'TestAdminPassword!99' }),
+  });
+  adminJar.capture(loginRes);
+  assert.equal(loginRes.status, 200);
+
+  const csrfRes = await fetch(`${baseUrl}/admin/api/csrf`, {
+    headers: { Cookie: adminJar.header() },
+  });
+  const { csrfToken } = await csrfRes.json();
+
+  // 1. Generate 2 blank UPI QR codes
+  const genBlankUpi = await fetch(`${baseUrl}/admin/api/codes/generate`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({ count: 2, name: 'UPI Counter', type: 'upi', direct: false }),
+  });
+  assert.equal(genBlankUpi.status, 201);
+  const blankUpiData = await genBlankUpi.json();
+  assert.equal(blankUpiData.codes.length, 2);
+  const blankUpi1 = blankUpiData.codes[0];
+  const blankUpi2 = blankUpiData.codes[1];
+  assert.equal(blankUpi1.type, 'upi');
+  assert.equal(blankUpi1.direct, false);
+  assert.equal(blankUpi1.destination, null);
+  assert.equal(blankUpi1.upi_id, null);
+  assert.equal(blankUpi1.locked, false);
+
+  // 2. Scan blank UPI QR while logged in -> shows UPI ID form (not URL input)
+  const scanBlankUpi = await fetch(`${baseUrl}/q/${blankUpi1.id}`, {
+    headers: { Cookie: adminJar.header() },
+  });
+  assert.equal(scanBlankUpi.status, 200);
+  const scanHtml = await scanBlankUpi.text();
+  assert.match(scanHtml, /Blank UPI QR/);
+  assert.match(scanHtml, /id="upiIdInput"/);
+  assert.match(scanHtml, /id="upiNameInput"/);
+  assert.doesNotMatch(scanHtml, /id="destinationInput"/);
+
+  // 3. Reject invalid UPI ID on blank UPI code, accept valid UPI ID
+  const badUpiSave = await fetch(`${baseUrl}/admin/api/codes/${blankUpi1.id}/destination`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({ upiId: 'not-a-upi' }),
+  });
+  assert.equal(badUpiSave.status, 400);
+
+  const goodUpiSave = await fetch(`${baseUrl}/admin/api/codes/${blankUpi1.id}/destination`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({ upiId: 'tapto.cafe@okaxis', upiName: 'Tapto Cafe' }),
+  });
+  assert.equal(goodUpiSave.status, 200);
+  const savedUpiBody = await goodUpiSave.json();
+  assert.equal(savedUpiBody.code.type, 'upi');
+  assert.equal(savedUpiBody.code.upi_id, 'tapto.cafe@okaxis');
+  assert.equal(savedUpiBody.code.upi_name, 'Tapto Cafe');
+  assert.equal(savedUpiBody.code.destination, 'upi://pay?pa=tapto.cafe@okaxis&pn=Tapto%20Cafe&cu=INR');
+  assert.equal(savedUpiBody.code.locked, true);
+
+  // 4. Public scan of configured UPI code returns invisible instant redirect page
+  const publicUpiScan = await fetch(`${baseUrl}/q/${blankUpi1.id}`);
+  assert.equal(publicUpiScan.status, 200);
+  assert.equal(publicUpiScan.headers.get('cache-control'), 'no-store');
+  assert.equal(publicUpiScan.headers.get('referrer-policy'), 'no-referrer');
+  const redirectHtml = await publicUpiScan.text();
+  assert.match(redirectHtml, /location\.replace\(/);
+  assert.match(redirectHtml, /upi:\\\/\\\/pay\?pa=tapto\.cafe@okaxis\\u0026pn=Tapto%20Cafe\\u0026cu=INR/);
+  assert.match(redirectHtml, /href="upi:\/\/pay\?pa=tapto\.cafe@okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR"/);
+  assert.match(redirectHtml, /Open payment app/);
+
+  // 5. Blank-programmed UPI code can be unlocked with password and updated
+  const unlockUpi = await fetch(`${baseUrl}/admin/api/codes/${blankUpi1.id}/unlock`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({ password: 'TestAdminPassword!99' }),
+  });
+  assert.equal(unlockUpi.status, 200);
+
+  const updateUpi = await fetch(`${baseUrl}/admin/api/codes/${blankUpi1.id}/destination`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({ upiId: 'updated@icici', upiName: '' }),
+  });
+  assert.equal(updateUpi.status, 200);
+  const updatedUpiBody = await updateUpi.json();
+  assert.equal(updatedUpiBody.code.destination, 'upi://pay?pa=updated@icici&cu=INR');
+  assert.equal(updatedUpiBody.code.upi_id, 'updated@icici');
+  assert.equal(updatedUpiBody.code.upi_name, null);
+  assert.equal(updatedUpiBody.code.locked, true);
+
+  // 6. Set link by number works with { identifier, upiId, upiName } on blankUpi2
+  const setByNumUpi = await fetch(`${baseUrl}/admin/api/codes/set-by-identifier`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({ identifier: `#${blankUpi2.number}`, upiId: 'desk2@ybl', upiName: 'Desk 2' }),
+  });
+  assert.equal(setByNumUpi.status, 200);
+  const setByNumBody = await setByNumUpi.json();
+  assert.equal(setByNumBody.code.upi_id, 'desk2@ybl');
+  assert.equal(setByNumBody.code.destination, 'upi://pay?pa=desk2@ybl&pn=Desk%202&cu=INR');
+
+  // 7. Generate Direct UPI QR -> locked=true, main PNG works, unlock/edit rejected with 403, PATCH /name allowed
+  const genDirectUpi = await fetch(`${baseUrl}/admin/api/codes/generate`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({
+      count: 1,
+      name: 'Direct Stall',
+      type: 'upi',
+      direct: true,
+      upiId: 'direct.stall@hdfcbank',
+      upiName: 'Stall Owner',
+    }),
+  });
+  assert.equal(genDirectUpi.status, 201);
+  const directCode = (await genDirectUpi.json()).codes[0];
+  assert.equal(directCode.type, 'upi');
+  assert.equal(directCode.direct, true);
+  assert.equal(directCode.locked, true);
+  assert.equal(directCode.upi_id, 'direct.stall@hdfcbank');
+  assert.equal(directCode.destination, 'upi://pay?pa=direct.stall@hdfcbank&pn=Stall%20Owner&cu=INR');
+
+  // Main /qr.png renders valid high-res PNG for direct UPI QR
+  const directPngRes = await fetch(`${baseUrl}/admin/api/codes/${directCode.id}/qr.png`, {
+    headers: { Cookie: adminJar.header() },
+  });
+  assert.equal(directPngRes.status, 200);
+  const directPngBuf = Buffer.from(await directPngRes.arrayBuffer());
+  const directMeta = await sharp(directPngBuf).metadata();
+  assert.equal(directMeta.width, 1200);
+
+  // Unlock & edit rejected with 403 on direct code
+  const directUnlock = await fetch(`${baseUrl}/admin/api/codes/${directCode.id}/unlock`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({ password: 'TestAdminPassword!99' }),
+  });
+  assert.equal(directUnlock.status, 403);
+
+  const directEdit = await fetch(`${baseUrl}/admin/api/codes/${directCode.id}/destination`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({ upiId: 'hacker@upi' }),
+  });
+  assert.equal(directEdit.status, 403);
+
+  const directManual = await fetch(`${baseUrl}/admin/api/codes/set-by-identifier`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({ identifier: String(directCode.number), upiId: 'hacker@upi' }),
+  });
+  assert.equal(directManual.status, 403);
+
+  // Editing name label on direct code IS allowed
+  const directName = await fetch(`${baseUrl}/admin/api/codes/${directCode.id}/name`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({ name: 'Renamed Direct Stall' }),
+  });
+  assert.equal(directName.status, 200);
+  const directNameBody = await directName.json();
+  assert.equal(directNameBody.code.name, 'Renamed Direct Stall');
+  assert.equal(directNameBody.code.upi_id, 'direct.stall@hdfcbank');
 });

@@ -16,6 +16,7 @@ const {
   parseCodeNumber,
   isHttpScheme,
   validateDestinationUrl,
+  buildUpiLink,
   normalizeBaseUrl,
   buildQrUrl,
   formatCodeNumber,
@@ -116,6 +117,51 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       return normalizeBaseUrl(`${proto}://${host}`);
     }
     return config.baseUrl;
+  }
+
+  function getQrEncodedContent(req, code) {
+    if (code && code.direct && code.destination) {
+      return code.destination;
+    }
+    return buildQrUrl(getRequestBaseUrl(req), code.id);
+  }
+
+  function resolveDestinationInput(existing, body) {
+    if (existing.direct) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Printed QR holds the UPI ID. It cannot be unlocked or changed.',
+        direct: true,
+      };
+    }
+
+    if (existing.type === 'upi') {
+      const upiId = body && typeof body.upiId === 'string' ? body.upiId : '';
+      const upiName = body && typeof body.upiName === 'string' ? body.upiName : '';
+      const upiCheck = buildUpiLink({ upiId, upiName });
+      if (!upiCheck.valid) {
+        return { ok: false, status: 400, error: upiCheck.error };
+      }
+      return {
+        ok: true,
+        destination: upiCheck.destination,
+        extra: { upiId: upiCheck.upiId, upiName: upiCheck.upiName },
+        warnings: [],
+      };
+    }
+
+    const rawDestination = body && typeof body.destination === 'string' ? body.destination : '';
+    const destCheck = validateDestinationUrl(rawDestination);
+    if (!destCheck.valid) {
+      return { ok: false, status: 400, error: destCheck.error };
+    }
+    return {
+      ok: true,
+      destination: destCheck.value,
+      extra: {},
+      warnings: destCheck.warnings || [],
+    };
   }
 
   // Root route redirects (302) to the admin dashboard
@@ -301,10 +347,9 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return true;
       });
 
-      const reqBase = getRequestBaseUrl(req);
       const { generateLabeledQrSvg } = getQrImage();
       const items = filtered.map((code) => {
-        const qrUrl = buildQrUrl(reqBase, code.id);
+        const qrUrl = getQrEncodedContent(req, code);
         const svg = generateLabeledQrSvg({
           qrUrl,
           number: code.number,
@@ -361,8 +406,42 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(400).json({ error: 'Name must be 120 characters or fewer.' });
       }
 
+      const type = req.body && req.body.type === 'upi' ? 'upi' : 'normal';
+      const direct = type === 'upi' && Boolean(req.body && req.body.direct);
+
+      let createOpts;
+      if (direct) {
+        const upiId = req.body && typeof req.body.upiId === 'string' ? req.body.upiId : '';
+        const upiName = req.body && typeof req.body.upiName === 'string' ? req.body.upiName : '';
+        const upiCheck = buildUpiLink({ upiId, upiName });
+        if (!upiCheck.valid) {
+          return res.status(400).json({ error: upiCheck.error });
+        }
+        createOpts = {
+          count,
+          name: rawName || null,
+          type: 'upi',
+          direct: true,
+          upiId: upiCheck.upiId,
+          upiName: upiCheck.upiName,
+          destination: upiCheck.destination,
+          locked: true,
+        };
+      } else {
+        createOpts = {
+          count,
+          name: rawName || null,
+          type,
+          direct: false,
+          upiId: null,
+          upiName: null,
+          destination: null,
+          locked: false,
+        };
+      }
+
       const reqBase = getRequestBaseUrl(req);
-      const created = await codesRepo.createBlankCodes(count, rawName || null);
+      const created = await codesRepo.createBlankCodes(createOpts);
       const enriched = created.map((code) => ({
         ...code,
         qrUrl: buildQrUrl(reqBase, code.id),
@@ -379,18 +458,11 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
     try {
       const rawNumber =
         req.body && (req.body.number !== undefined ? req.body.number : req.body.identifier);
-      const rawDestination =
-        req.body && typeof req.body.destination === 'string' ? req.body.destination : '';
 
       const num = parseCodeNumber(rawNumber);
       if (num === null) {
         return res.status(400).json({ error: 'Please enter a valid QR number (e.g. 4 or #004).' });
       }
-      const destCheck = validateDestinationUrl(rawDestination);
-      if (!destCheck.valid) {
-        return res.status(400).json({ error: destCheck.error });
-      }
-      const destination = destCheck.value;
 
       const existing = await codesRepo.getCodeByNumber(num);
       if (!existing) {
@@ -399,6 +471,19 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
 
       const reqBase = getRequestBaseUrl(req);
       const qrUrl = buildQrUrl(reqBase, existing.id);
+
+      if (existing.direct) {
+        return res.status(403).json({
+          error: 'Printed QR holds the UPI ID. It cannot be changed.',
+          direct: true,
+          code: { ...existing, qrUrl },
+        });
+      }
+
+      const resolved = resolveDestinationInput(existing, req.body);
+      if (!resolved.ok) {
+        return res.status(resolved.status).json({ error: resolved.error });
+      }
 
       if (existing.locked) {
         return res.status(409).json({
@@ -409,8 +494,8 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       }
 
       const updated = existing.destination
-        ? await codesRepo.updateUnlockedDestination(existing.id, destination)
-        : await codesRepo.setInitialDestination(existing.id, destination);
+        ? await codesRepo.updateUnlockedDestination(existing.id, resolved.destination, resolved.extra)
+        : await codesRepo.setInitialDestination(existing.id, resolved.destination, resolved.extra);
 
       if (!updated) {
         return res.status(409).json({
@@ -424,7 +509,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           ...updated,
           qrUrl,
         },
-        warnings: destCheck.warnings || [],
+        warnings: resolved.warnings,
       });
     } catch (err) {
       return next(err);
@@ -442,9 +527,9 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(404).json({ error: 'QR code not found.' });
       }
 
-      const qrUrl = buildQrUrl(getRequestBaseUrl(req), code.id);
+      const qrContent = getQrEncodedContent(req, code);
       const pngBuffer = await getQrImage().generateLabeledQrPng({
-        qrUrl,
+        qrUrl: qrContent,
         number: code.number,
         width: 1200,
       });
@@ -469,9 +554,9 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(404).json({ error: 'QR code not found.' });
       }
 
-      const qrUrl = buildQrUrl(getRequestBaseUrl(req), code.id);
+      const qrContent = getQrEncodedContent(req, code);
       const svg = getQrImage().generateLabeledQrSvg({
-        qrUrl,
+        qrUrl: qrContent,
         number: code.number,
         width: 400,
       });
@@ -552,21 +637,22 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(400).json({ error: 'Invalid QR code ID.' });
       }
 
-      const rawDestination =
-        req.body && typeof req.body.destination === 'string' ? req.body.destination : '';
-
-      const destCheck = validateDestinationUrl(rawDestination);
-      if (!destCheck.valid) {
-        return res.status(400).json({ error: destCheck.error });
+      const existing = await codesRepo.getCodeById(id);
+      if (!existing) {
+        return res.status(404).json({ error: 'QR code not found.' });
       }
-      const destination = destCheck.value;
 
-      const updated = await codesRepo.setInitialDestination(id, destination);
+      const resolved = resolveDestinationInput(existing, req.body);
+      if (!resolved.ok) {
+        return res.status(resolved.status).json({ error: resolved.error });
+      }
+
+      const updated = await codesRepo.setInitialDestination(
+        id,
+        resolved.destination,
+        resolved.extra
+      );
       if (!updated) {
-        const existing = await codesRepo.getCodeById(id);
-        if (!existing) {
-          return res.status(404).json({ error: 'QR code not found.' });
-        }
         return res.status(409).json({
           error: 'This QR code already has a destination and is locked. Unlock it to edit.',
         });
@@ -577,7 +663,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           ...updated,
           qrUrl: buildQrUrl(getRequestBaseUrl(req), updated.id),
         },
-        warnings: destCheck.warnings || [],
+        warnings: resolved.warnings,
       });
     } catch (err) {
       return next(err);
@@ -595,6 +681,17 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         const id = String(req.params.id || '').trim();
         if (!isValidCodeId(id)) {
           return res.status(400).json({ error: 'Invalid QR code ID.' });
+        }
+
+        const existing = await codesRepo.getCodeById(id);
+        if (!existing) {
+          return res.status(404).json({ error: 'QR code not found.' });
+        }
+        if (existing.direct) {
+          return res.status(403).json({
+            error: 'Printed QR holds the UPI ID. It cannot be unlocked or changed.',
+            direct: true,
+          });
         }
 
         const password = req.body && typeof req.body.password === 'string' ? req.body.password : '';
@@ -660,21 +757,22 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(400).json({ error: 'Invalid QR code ID.' });
       }
 
-      const rawDestination =
-        req.body && typeof req.body.destination === 'string' ? req.body.destination : '';
-
-      const destCheck = validateDestinationUrl(rawDestination);
-      if (!destCheck.valid) {
-        return res.status(400).json({ error: destCheck.error });
+      const existing = await codesRepo.getCodeById(id);
+      if (!existing) {
+        return res.status(404).json({ error: 'QR code not found.' });
       }
-      const destination = destCheck.value;
 
-      const updated = await codesRepo.updateUnlockedDestination(id, destination);
+      const resolved = resolveDestinationInput(existing, req.body);
+      if (!resolved.ok) {
+        return res.status(resolved.status).json({ error: resolved.error });
+      }
+
+      const updated = await codesRepo.updateUnlockedDestination(
+        id,
+        resolved.destination,
+        resolved.extra
+      );
       if (!updated) {
-        const existing = await codesRepo.getCodeById(id);
-        if (!existing) {
-          return res.status(404).json({ error: 'QR code not found.' });
-        }
         return res.status(409).json({
           error: 'Code is locked. Unlock it with your admin password before saving changes.',
         });
@@ -685,7 +783,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           ...updated,
           qrUrl: buildQrUrl(getRequestBaseUrl(req), updated.id),
         },
-        warnings: destCheck.warnings || [],
+        warnings: resolved.warnings,
       });
     } catch (err) {
       return next(err);

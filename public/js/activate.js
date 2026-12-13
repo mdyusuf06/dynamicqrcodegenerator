@@ -3,6 +3,8 @@
     const card = document.getElementById('activationCard');
     const form = document.getElementById('activationForm');
     const destinationInput = document.getElementById('destinationInput');
+    const upiIdInput = document.getElementById('upiIdInput');
+    const upiNameInput = document.getElementById('upiNameInput');
     const saveBtn = document.getElementById('saveBtn');
     const cancelBtn = document.getElementById('cancelBtn');
     const alertBox = document.getElementById('activationAlert');
@@ -16,12 +18,15 @@
     const directUpiPngLink = document.getElementById('directUpiPngLink');
     const directUpiSvgLink = document.getElementById('directUpiSvgLink');
 
-    if (!card || !form || !destinationInput) return;
+    if (!card || !form || (!destinationInput && !upiIdInput)) return;
 
     const codeId = card.getAttribute('data-code-id');
     const codeNumber = (card.getAttribute('data-code-number') || '').replace(/^#/, '');
+    const codeType = card.getAttribute('data-code-type') || 'normal';
     const csrfMeta = document.querySelector('meta[name="csrf-token"]');
     const csrfToken = csrfMeta ? csrfMeta.getAttribute('content') : '';
+
+    const UPI_ID_REGEX = /^[a-zA-Z0-9.\-_]{2,}@[a-zA-Z]{2,}$/;
 
     function showAlert(msg, isError) {
       alertBox.textContent = msg;
@@ -37,10 +42,22 @@
       e.preventDefault();
       clearAlert();
 
-      const rawValue = destinationInput.value.trim();
-      if (!rawValue) {
-        showAlert('Please enter a valid link, e.g. https://… or upi://pay?….', true);
-        return;
+      let payload;
+      if (codeType === 'upi') {
+        const upiId = upiIdInput ? upiIdInput.value.trim() : '';
+        const upiName = upiNameInput ? upiNameInput.value.trim() : '';
+        if (!UPI_ID_REGEX.test(upiId)) {
+          showAlert('Please enter a valid UPI ID (e.g. name@bank).', true);
+          return;
+        }
+        payload = { upiId: upiId, upiName: upiName };
+      } else {
+        const rawValue = destinationInput.value.trim();
+        if (!rawValue) {
+          showAlert('Please enter a valid link, e.g. https://… or upi://pay?….', true);
+          return;
+        }
+        payload = { destination: rawValue };
       }
 
       saveBtn.disabled = true;
@@ -53,7 +70,7 @@
             'Content-Type': 'application/json',
             'X-CSRF-Token': csrfToken,
           },
-          body: JSON.stringify({ destination: rawValue }),
+          body: JSON.stringify(payload),
         });
 
         const data = await res.json().catch(function () {
@@ -61,7 +78,7 @@
         });
 
         if (!res.ok) {
-          throw new Error(data.error || 'Failed to save destination URL.');
+          throw new Error(data.error || 'Failed to save destination.');
         }
 
         form.classList.add('hidden');
@@ -76,7 +93,9 @@
           activationWarning.classList.add('hidden');
         }
 
-        if (directUpiBox && /^upi:\/\//i.test(data.code.destination || '')) {
+        const isUpiWithId =
+          data.code.type === 'upi' && Boolean(data.code.upi_id) && /^upi:\/\//i.test(data.code.destination || '');
+        if (directUpiBox && isUpiWithId) {
           const numFile = codeNumber || String(data.code.number || '').padStart(3, '0');
           directUpiPngLink.setAttribute('href', '/admin/api/codes/' + encodeURIComponent(codeId) + '/upi-qr.png');
           directUpiPngLink.setAttribute('download', 'upi-qr-' + numFile + '.png');
@@ -85,7 +104,7 @@
           directUpiBox.classList.remove('hidden');
         }
       } catch (err) {
-        showAlert(err.message || 'Unable to save destination URL.', true);
+        showAlert(err.message || 'Unable to save destination.', true);
       } finally {
         saveBtn.disabled = false;
         saveBtn.textContent = 'Save';
@@ -94,7 +113,9 @@
 
     cancelBtn.addEventListener('click', function () {
       clearAlert();
-      destinationInput.value = '';
+      if (destinationInput) destinationInput.value = '';
+      if (upiIdInput) upiIdInput.value = '';
+      if (upiNameInput) upiNameInput.value = '';
       form.classList.add('hidden');
       cancelledPanel.classList.remove('hidden');
     });
@@ -103,7 +124,11 @@
       reopenBtn.addEventListener('click', function () {
         cancelledPanel.classList.add('hidden');
         form.classList.remove('hidden');
-        destinationInput.focus();
+        if (upiIdInput) {
+          upiIdInput.focus();
+        } else if (destinationInput) {
+          destinationInput.focus();
+        }
       });
     }
   });

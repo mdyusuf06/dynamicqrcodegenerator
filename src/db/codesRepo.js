@@ -1,6 +1,7 @@
 const { generateShortId, isValidCodeId, parseCodeNumber } = require('../utils/qr');
 
-const CODE_COLUMNS = 'id, number, name, destination, locked, scan_count, created_at, updated_at';
+const CODE_COLUMNS =
+  'id, number, name, type, direct, upi_id, upi_name, destination, locked, scan_count, created_at, updated_at';
 
 /**
  * Data access layer for public.codes using @supabase/supabase-js.
@@ -76,10 +77,22 @@ function createCodesRepo(supabaseOrProvider) {
     return null;
   }
 
-  async function createBlankCodes(count, name = null) {
+  async function createBlankCodes(countOrOpts, maybeName = null) {
     const db = requireDb();
     const maxAttempts = 3;
-    const cleanName = typeof name === 'string' && name.trim() ? name.trim() : null;
+    const opts =
+      typeof countOrOpts === 'object' && countOrOpts !== null
+        ? countOrOpts
+        : { count: countOrOpts, name: maybeName };
+
+    const count = opts.count;
+    const cleanName = typeof opts.name === 'string' && opts.name.trim() ? opts.name.trim() : null;
+    const type = opts.type === 'upi' ? 'upi' : 'normal';
+    const direct = Boolean(opts.direct && type === 'upi');
+    const upiId = opts.upiId || null;
+    const upiName = opts.upiName || null;
+    const destination = opts.destination || null;
+    const locked = Boolean(opts.locked);
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const idSet = new Set();
@@ -90,8 +103,12 @@ function createCodesRepo(supabaseOrProvider) {
       const rows = Array.from(idSet).map((id) => ({
         id,
         name: cleanName,
-        destination: null,
-        locked: false,
+        type,
+        direct,
+        upi_id: upiId,
+        upi_name: upiName,
+        destination,
+        locked,
         scan_count: 0,
       }));
 
@@ -132,15 +149,24 @@ function createCodesRepo(supabaseOrProvider) {
     return data || null;
   }
 
-  async function setInitialDestination(id, destination) {
+  async function setInitialDestination(id, destination, extra = {}) {
     const db = requireDb();
+    const patch = {
+      destination,
+      locked: true,
+    };
+    if (Object.prototype.hasOwnProperty.call(extra, 'upiId')) {
+      patch.upi_id = extra.upiId;
+    }
+    if (Object.prototype.hasOwnProperty.call(extra, 'upiName')) {
+      patch.upi_name = extra.upiName;
+    }
+
     const { data, error } = await db
       .from('codes')
-      .update({
-        destination,
-        locked: true,
-      })
+      .update(patch)
       .eq('id', id)
+      .eq('direct', false)
       .is('destination', null)
       .select(CODE_COLUMNS)
       .maybeSingle();
@@ -157,6 +183,7 @@ function createCodesRepo(supabaseOrProvider) {
       .from('codes')
       .update({ locked: false })
       .eq('id', id)
+      .eq('direct', false)
       .select(CODE_COLUMNS)
       .maybeSingle();
 
@@ -181,15 +208,24 @@ function createCodesRepo(supabaseOrProvider) {
     return data || null;
   }
 
-  async function updateUnlockedDestination(id, destination) {
+  async function updateUnlockedDestination(id, destination, extra = {}) {
     const db = requireDb();
+    const patch = {
+      destination,
+      locked: true,
+    };
+    if (Object.prototype.hasOwnProperty.call(extra, 'upiId')) {
+      patch.upi_id = extra.upiId;
+    }
+    if (Object.prototype.hasOwnProperty.call(extra, 'upiName')) {
+      patch.upi_name = extra.upiName;
+    }
+
     const { data, error } = await db
       .from('codes')
-      .update({
-        destination,
-        locked: true,
-      })
+      .update(patch)
       .eq('id', id)
+      .eq('direct', false)
       .eq('locked', false)
       .select(CODE_COLUMNS)
       .maybeSingle();

@@ -74,6 +74,54 @@ function renderLoginPage({ csrfToken, error = '', next = '/admin' }) {
 
 function renderAdminActivationPage({ code, csrfToken }) {
   const numLabel = formatCodeNumber(code.number);
+  const isUpi = code.type === 'upi';
+
+  const formFieldsHtml = isUpi
+    ? `<div class="field">
+        <label for="upiIdInput" class="label">UPI ID</label>
+        <input
+          id="upiIdInput"
+          name="upiId"
+          type="text"
+          inputmode="email"
+          autocapitalize="off"
+          autocomplete="off"
+          spellcheck="false"
+          class="input mono"
+          placeholder="name@bank"
+          required
+          autofocus
+        />
+        <span class="help-text">Enter a valid UPI ID (e.g. name@bank). Once saved, this code becomes locked.</span>
+      </div>
+      <div class="field">
+        <label for="upiNameInput" class="label">Payee Name (optional)</label>
+        <input
+          id="upiNameInput"
+          name="upiName"
+          type="text"
+          maxlength="100"
+          class="input"
+          placeholder="Optional payee name"
+        />
+      </div>`
+    : `<div class="field">
+        <label for="destinationInput" class="label">Destination Link</label>
+        <input
+          id="destinationInput"
+          name="destination"
+          type="text"
+          inputmode="url"
+          autocapitalize="off"
+          autocomplete="off"
+          spellcheck="false"
+          class="input mono"
+          placeholder="https://… or upi://pay?…"
+          required
+          autofocus
+        />
+        <span class="help-text">Any link, e.g. https://… or upi://pay?…. Once saved, this code becomes locked.</span>
+      </div>`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -92,32 +140,16 @@ function renderAdminActivationPage({ code, csrfToken }) {
       Theme
     </button>
   </div>
-  <main class="card card-narrow" id="activationCard" data-code-id="${escapeHtml(code.id)}" data-code-number="${escapeHtml(numLabel)}">
+  <main class="card card-narrow" id="activationCard" data-code-id="${escapeHtml(code.id)}" data-code-number="${escapeHtml(numLabel)}" data-code-type="${escapeHtml(code.type || 'normal')}">
     <div class="activation-header">
-      <span class="badge badge-blank">Blank QR Code</span>
+      <span class="badge ${isUpi ? 'badge-upi' : 'badge-blank'}">${isUpi ? 'Blank UPI QR' : 'Blank QR Code'}</span>
       <h1 class="code-number-lg">${escapeHtml(numLabel)}</h1>
     </div>
 
     <div id="activationAlert" class="alert hidden" role="alert"></div>
 
     <form id="activationForm" class="stack-md">
-      <div class="field">
-        <label for="destinationInput" class="label">Destination Link</label>
-        <input
-          id="destinationInput"
-          name="destination"
-          type="text"
-          inputmode="url"
-          autocapitalize="off"
-          autocomplete="off"
-          spellcheck="false"
-          class="input mono"
-          placeholder="https://… or upi://pay?…"
-          required
-          autofocus
-        />
-        <span class="help-text">Any link, e.g. https://… or upi://pay?…. Once saved, this code becomes locked.</span>
-      </div>
+      ${formFieldsHtml}
 
       <div class="btn-row">
         <button type="button" id="cancelBtn" class="btn btn-secondary">Cancel</button>

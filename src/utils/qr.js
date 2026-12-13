@@ -148,6 +148,66 @@ function validateDestinationUrl(rawUrl) {
   return { valid: true, value, scheme, warnings };
 }
 
+const UPI_ID_REGEX = /^[a-zA-Z0-9.\-_]{2,}@[a-zA-Z]{2,}$/;
+
+/**
+ * Validates a UPI VPA / UPI ID (e.g. name@bank).
+ */
+function isValidUpiId(rawId) {
+  if (typeof rawId !== 'string') return false;
+  return UPI_ID_REGEX.test(rawId.trim());
+}
+
+/**
+ * Strips any aid= query parameter from a UPI URI cleanly.
+ */
+function stripUpiAid(rawUrl) {
+  const cleaned = String(rawUrl || '').trim();
+  const qIdx = cleaned.indexOf('?');
+  if (qIdx === -1) return cleaned;
+  const base = cleaned.slice(0, qIdx);
+  const query = cleaned
+    .slice(qIdx + 1)
+    .split('&')
+    .filter((part) => part && !/^aid=/i.test(part))
+    .join('&');
+  return query ? `${base}?${query}` : base;
+}
+
+/**
+ * Validates a UPI ID + optional payee name and builds a clean upi://pay link with cu=INR and no aid=.
+ */
+function buildUpiLink({ upiId, upiName = '' }) {
+  const cleanId = typeof upiId === 'string' ? upiId.trim() : '';
+  if (!isValidUpiId(cleanId)) {
+    return {
+      valid: false,
+      error: 'Please enter a valid UPI ID (e.g. name@bank).',
+    };
+  }
+
+  const cleanName = typeof upiName === 'string' ? upiName.trim() : '';
+  if (cleanName.length > 100) {
+    return {
+      valid: false,
+      error: 'Payee name must be 100 characters or fewer.',
+    };
+  }
+
+  const params = [`pa=${cleanId}`];
+  if (cleanName) {
+    params.push(`pn=${encodeURIComponent(cleanName)}`);
+  }
+  params.push('cu=INR');
+
+  return {
+    valid: true,
+    upiId: cleanId,
+    upiName: cleanName || null,
+    destination: stripUpiAid(`upi://pay?${params.join('&')}`),
+  };
+}
+
 /**
  * Normalizes a base URL: prepends https:// if missing a scheme, and strips trailing slashes.
  */
@@ -206,6 +266,9 @@ module.exports = {
   isHttpScheme,
   isValidHttpUrl,
   validateDestinationUrl,
+  isValidUpiId,
+  stripUpiAid,
+  buildUpiLink,
   normalizeBaseUrl,
   buildQrUrl,
   sanitizeNextPath,
