@@ -162,16 +162,10 @@ function isValidUpiId(rawId) {
  * Strips any aid= query parameter from a UPI URI cleanly.
  */
 function stripUpiAid(rawUrl) {
-  const cleaned = String(rawUrl || '').trim();
-  const qIdx = cleaned.indexOf('?');
-  if (qIdx === -1) return cleaned;
-  const base = cleaned.slice(0, qIdx);
-  const query = cleaned
-    .slice(qIdx + 1)
-    .split('&')
-    .filter((part) => part && !/^aid=/i.test(part))
-    .join('&');
-  return query ? `${base}?${query}` : base;
+  let cleaned = String(rawUrl || '').trim();
+  cleaned = cleaned.replace(/([?&])aid=[^&]*&?/gi, (m, sep) => (sep === '?' ? '?' : ''));
+  cleaned = cleaned.replace(/[?&]+$/, '').replace(/\?&/, '?');
+  return cleaned;
 }
 
 /**
