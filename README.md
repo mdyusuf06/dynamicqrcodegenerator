@@ -15,7 +15,7 @@ The QR image itself **never changes**. You can print blank QR codes, assign dest
 ## Features
 
 - **Supabase Postgres Backend (`@supabase/supabase-js`)**:
-  - Server-side database access using `SUPABASE_SERVICE_ROLE_KEY`.
+  - Server-side database access using `SUPABASE_SECRET_KEY` (with fallback to `SUPABASE_SERVICE_ROLE_KEY`).
   - Row Level Security (RLS) enabled with zero public policies so the `anon` / publishable key cannot read or write the `codes` table.
   - Atomic `increment_scan(code_id)` RPC function and automatic `updated_at` trigger.
 - **Routing & Access Control**:
@@ -72,7 +72,7 @@ ADMIN_PASSWORD=your-strong-admin-password
 SESSION_SECRET=your-long-random-session-secret
 
 SUPABASE_URL=https://fdpqmggzgbnmajllyvhe.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key-here
+SUPABASE_SECRET_KEY=your-supabase-secret-or-service-role-key-here
 ```
 
 > **Note on `COOKIE_SECURE`:** In production (`NODE_ENV=production` or when `BASE_URL` starts with `https://`), session cookies automatically set `secure: true`. For local plain-HTTP testing on `http://localhost:3000`, `COOKIE_SECURE` defaults to `false` so browsers and local tools can retain the session cookie.
@@ -110,15 +110,21 @@ Open:
 
 ---
 
-## 4. Production Deployment
+## 4. Production Deployment (Vercel or Node Host)
 
-1. Deploy the Node.js app to your hosting provider (Render, Railway, Fly.io, VPS behind Nginx/Caddy, etc.).
-2. Set environment variables on your host:
-   - `NODE_ENV=production`
-   - `BASE_URL=https://yourdomain.com`
+### Deploying to Vercel
+This repository includes [`api/index.js`](./api/index.js) and [`vercel.json`](./vercel.json) configured for Vercel serverless deployment (`cookie-session` signed cookies, `trust proxy = 1`, no local filesystem writes).
+
+1. Connect the repository to Vercel.
+2. Add the following Environment Variables in **Vercel Project Settings → Environment Variables**:
+   - `BASE_URL=https://your-vercel-domain.vercel.app` (or your custom domain)
    - `ADMIN_PASSWORD=<strong-password-or-bcrypt-hash>`
    - `SESSION_SECRET=<64-byte-hex-secret>`
    - `SUPABASE_URL=https://fdpqmggzgbnmajllyvhe.supabase.co`
-   - `SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>`
-3. Ensure HTTPS is enabled at your domain/reverse proxy (`trust proxy` is configured in Express so `secure` session cookies and rate limiting work behind proxies).
-4. Start command: `npm start`.
+   - `SUPABASE_SECRET_KEY=<your-supabase-secret-or-service-role-key>`
+3. Deploy — all routes (`/(.*)`) rewrite to `/api/index`.
+
+### Deploying to Render / Railway / VPS
+1. Set `NODE_ENV=production` and the same environment variables above.
+2. Start command: `npm start` (runs `node server.js`, which delegates to `api/index.js`).
+3. Ensure HTTPS is enabled (`trust proxy` is configured in Express so `secure` signed session cookies and rate limiting work behind proxies).

@@ -1,12 +1,22 @@
 const { generateShortId } = require('../utils/qr');
 
 /**
- * Data access layer for public.codes using @supabase/supabase-js (service_role).
+ * Data access layer for public.codes using @supabase/supabase-js.
  * All errors are sanitized so database details/keys are never exposed to callers.
  */
 function createCodesRepo(supabase) {
+  function requireDb() {
+    if (!supabase) {
+      const err = new Error('Database is not configured. Check SUPABASE_URL and SUPABASE_SECRET_KEY.');
+      err.statusCode = 503;
+      throw err;
+    }
+    return supabase;
+  }
+
   async function listCodes() {
-    const { data, error } = await supabase
+    const db = requireDb();
+    const { data, error } = await db
       .from('codes')
       .select('id, number, destination, locked, scan_count, created_at, updated_at')
       .order('number', { ascending: true });
@@ -18,7 +28,8 @@ function createCodesRepo(supabase) {
   }
 
   async function getCodeById(id) {
-    const { data, error } = await supabase
+    const db = requireDb();
+    const { data, error } = await db
       .from('codes')
       .select('id, number, destination, locked, scan_count, created_at, updated_at')
       .eq('id', id)
@@ -31,6 +42,7 @@ function createCodesRepo(supabase) {
   }
 
   async function createBlankCodes(count) {
+    const db = requireDb();
     const maxAttempts = 3;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -47,7 +59,7 @@ function createCodesRepo(supabase) {
       }));
 
       // Single batch insert
-      const { data, error } = await supabase
+      const { data, error } = await db
         .from('codes')
         .insert(rows)
         .select('id, number, destination, locked, scan_count, created_at, updated_at');
@@ -68,7 +80,8 @@ function createCodesRepo(supabase) {
   }
 
   async function setInitialDestination(id, destination) {
-    const { data, error } = await supabase
+    const db = requireDb();
+    const { data, error } = await db
       .from('codes')
       .update({
         destination,
@@ -86,7 +99,8 @@ function createCodesRepo(supabase) {
   }
 
   async function unlockCode(id) {
-    const { data, error } = await supabase
+    const db = requireDb();
+    const { data, error } = await db
       .from('codes')
       .update({ locked: false })
       .eq('id', id)
@@ -100,7 +114,8 @@ function createCodesRepo(supabase) {
   }
 
   async function relockCode(id) {
-    const { data, error } = await supabase
+    const db = requireDb();
+    const { data, error } = await db
       .from('codes')
       .update({ locked: true })
       .eq('id', id)
@@ -114,7 +129,8 @@ function createCodesRepo(supabase) {
   }
 
   async function updateUnlockedDestination(id, destination) {
-    const { data, error } = await supabase
+    const db = requireDb();
+    const { data, error } = await db
       .from('codes')
       .update({
         destination,
@@ -132,7 +148,8 @@ function createCodesRepo(supabase) {
   }
 
   async function deleteCode(id) {
-    const { data, error } = await supabase
+    const db = requireDb();
+    const { data, error } = await db
       .from('codes')
       .delete()
       .eq('id', id)
@@ -146,7 +163,8 @@ function createCodesRepo(supabase) {
   }
 
   async function incrementScanCount(id) {
-    const { data, error } = await supabase.rpc('increment_scan', { code_id: id });
+    const db = requireDb();
+    const { data, error } = await db.rpc('increment_scan', { code_id: id });
     if (error) {
       throw new Error('Failed to increment scan count.');
     }

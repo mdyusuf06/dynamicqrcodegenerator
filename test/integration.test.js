@@ -288,7 +288,14 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     });
     assert.equal(res.status, 200);
     const setCookies = res.headers.getSetCookie();
-    assert.ok(setCookies.some((c) => c.includes('HttpOnly') && c.includes('SameSite=Strict')));
+    assert.ok(
+      setCookies.some(
+        (c) =>
+          c.toLowerCase().includes('httponly') &&
+          c.toLowerCase().includes('samesite=strict')
+      )
+    );
+    assert.ok(setCookies.some((c) => c.startsWith('qr_admin_sid.sig=')));
     adminJar.capture(res);
   }
 
@@ -568,4 +575,56 @@ test('Rate limiter blocks brute-force login attempts with 429', async (t) => {
     body: JSON.stringify({ password: 'bad' }),
   });
   assert.equal(blocked.status, 429);
+});
+
+test('Vercel entrypoint & config handle SUPABASE_SECRET_KEY, fallback, and missing env without crashing', async (t) => {
+  const secretCfg = loadConfig({
+    ADMIN_PASSWORD: 'pw',
+    SESSION_SECRET: 'sec',
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SECRET_KEY: 'sb_secret_primary',
+    SUPABASE_SERVICE_ROLE_KEY: 'sb_legacy',
+  });
+  assert.equal(secretCfg.supabaseSecretKey, 'sb_secret_primary');
+
+  const fallbackCfg = loadConfig({
+    ADMIN_PASSWORD: 'pw',
+    SESSION_SECRET: 'sec',
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SECRET_KEY: '',
+    SUPABASE_SERVICE_ROLE_KEY: 'sb_legacy_fallback',
+  });
+  assert.equal(fallbackCfg.supabaseSecretKey, 'sb_legacy_fallback');
+
+  const missingCfg = loadConfig({
+    ADMIN_PASSWORD: '',
+    SESSION_SECRET: '',
+    SUPABASE_URL: '',
+    SUPABASE_SECRET_KEY: '',
+    SUPABASE_SERVICE_ROLE_KEY: '',
+  });
+  assert.deepEqual(missingCfg.missingEnv, [
+    'ADMIN_PASSWORD',
+    'SESSION_SECRET',
+    'SUPABASE_URL',
+    'SUPABASE_SECRET_KEY',
+  ]);
+  assert.equal(missingCfg.adminPasswordHash, null);
+
+  // Verify unconfigured app returns 503 gracefully instead of crashing
+  const { createSupabaseClient } = require('../src/supabase');
+  const nullSb = createSupabaseClient(missingCfg.supabaseUrl, missingCfg.supabaseSecretKey);
+  assert.equal(nullSb, null);
+  const unconfiguredApp = createApp({ config: missingCfg, codesRepo: createCodesRepo(nullSb) });
+  const server = http.createServer(unconfiguredApp);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+
+  const port = server.address().port;
+  const rootRes = await fetch(`http://127.0.0.1:${port}/`, { redirect: 'manual' });
+  assert.equal(rootRes.status, 302);
+  assert.equal(rootRes.headers.get('location'), '/admin');
+
+  const loginRes = await fetch(`http://127.0.0.1:${port}/login`);
+  assert.equal(loginRes.status, 200);
 });

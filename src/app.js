@@ -1,6 +1,7 @@
 const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
-const session = require('express-session');
+const cookieSession = require('cookie-session');
 const helmet = require('helmet');
 const bcrypt = require('bcrypt');
 const QRCode = require('qrcode');
@@ -53,17 +54,14 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
   app.use(express.urlencoded({ extended: false, limit: '64kb' }));
 
   app.use(
-    session({
+    cookieSession({
       name: 'qr_admin_sid',
-      secret: config.sessionSecret,
-      resave: false,
-      saveUninitialized: false,
-      cookie: {
-        httpOnly: true,
-        secure: config.cookieSecure,
-        sameSite: 'strict',
-        maxAge: 8 * 60 * 60 * 1000, // 8 hours
-      },
+      keys: [config.sessionSecret],
+      signed: true,
+      httpOnly: true,
+      secure: config.cookieSecure,
+      sameSite: 'strict',
+      maxAge: 8 * 60 * 60 * 1000, // 8 hours
     })
   );
 
@@ -178,6 +176,16 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(400).send(renderLoginPage({ csrfToken, error: 'Password is required.' }));
       }
 
+      if (!config.adminPasswordHash) {
+        const csrfToken = ensureCsrfToken(req);
+        if (acceptsJson) {
+          return res.status(503).json({ error: 'Server authentication is not configured.' });
+        }
+        return res.status(503).send(
+          renderLoginPage({ csrfToken, error: 'Server authentication is not configured.' })
+        );
+      }
+
       const valid = await bcrypt.compare(password, config.adminPasswordHash);
       if (!valid) {
         const csrfToken = ensureCsrfToken(req);
@@ -187,31 +195,24 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(401).send(renderLoginPage({ csrfToken, error: 'Invalid password.' }));
       }
 
-      // Regenerate session ID to prevent session fixation
-      return req.session.regenerate((regenErr) => {
-        if (regenErr) return next(regenErr);
+      // Replace session payload cleanly (rotates CSRF token and prevents fixation)
+      req.session = {
+        isAdmin: true,
+        csrfToken: crypto.randomBytes(32).toString('hex'),
+      };
 
-        req.session.isAdmin = true;
-        ensureCsrfToken(req);
-
-        return req.session.save((saveErr) => {
-          if (saveErr) return next(saveErr);
-          if (acceptsJson) {
-            return res.status(200).json({ ok: true });
-          }
-          return res.redirect('/admin');
-        });
-      });
+      if (acceptsJson) {
+        return res.status(200).json({ ok: true });
+      }
+      return res.redirect('/admin');
     } catch (err) {
       return next(err);
     }
   });
 
   app.post('/logout', requireAdminApi, verifyCsrf, (req, res) => {
-    req.session.destroy(() => {
-      res.clearCookie('qr_admin_sid');
-      res.status(200).json({ ok: true });
-    });
+    req.session = null;
+    return res.status(200).json({ ok: true });
   });
 
   // ---------------------------------------------------------------------------
@@ -413,6 +414,10 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           return res.status(400).json({ error: 'Admin password is required.' });
         }
 
+        if (!config.adminPasswordHash) {
+          return res.status(503).json({ error: 'Server authentication is not configured.' });
+        }
+
         const valid = await bcrypt.compare(password, config.adminPasswordHash);
         if (!valid) {
           return res.status(403).json({ error: 'Incorrect admin password.' });
@@ -514,6 +519,10 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           return res.status(400).json({ error: 'Admin password is required.' });
         }
 
+        if (!config.adminPasswordHash) {
+          return res.status(503).json({ error: 'Server authentication is not configured.' });
+        }
+
         const valid = await bcrypt.compare(password, config.adminPasswordHash);
         if (!valid) {
           return res.status(403).json({ error: 'Incorrect admin password.' });
@@ -547,20 +556,23 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
   // Safe global error handler (never expose stack traces or secret keys)
   app.use((err, req, res, next) => {
     console.error('Unhandled error:', err && err.message ? err.message : 'Unknown error');
+    const status = err && Number.isInteger(err.statusCode) ? err.statusCode : 500;
     const isApi =
       req.path.startsWith('/admin/api') ||
       (req.get('accept') || '').includes('application/json') ||
       req.is('application/json');
 
     if (isApi) {
-      return res.status(500).json({ error: 'An unexpected error occurred.' });
+      return res.status(status).json({
+        error: status === 503 ? err.message : 'An unexpected error occurred.',
+      });
     }
 
-    return res.status(500).send(
+    return res.status(status).send(
       renderNeutralMessagePage({
-        title: 'Server Error',
-        heading: 'Something went wrong',
-        message: 'Please try again later.',
+        title: status === 503 ? 'Service Unavailable' : 'Server Error',
+        heading: status === 503 ? 'Service unavailable' : 'Something went wrong',
+        message: status === 503 ? 'Server configuration is incomplete.' : 'Please try again later.',
       })
     );
   });
