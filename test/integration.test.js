@@ -1071,27 +1071,30 @@ test('UPI QR type selector: blank UPI flow, direct UPI QR immutability, set-by-n
   const androidHtml = await androidScan.text();
   assert.match(androidHtml, /Pay with/);
   assert.match(androidHtml, /Tapto Cafe/);
-  assert.match(androidHtml, /<p class="upi-pill">tapto\.cafe@okaxis<\/p>/);
-  assert.match(androidHtml, /backdrop-filter:blur\(24px\) saturate\(180%\)/);
+  assert.match(androidHtml, /<p class="upi-id">tapto\.cafe@okaxis<\/p>/);
+  assert.match(androidHtml, /backdrop-filter:blur\(20px\)/);
+  assert.match(androidHtml, /object-fit:contain;padding:6px/);
+  assert.doesNotMatch(androidHtml, /object-fit:cover/i);
+  assert.doesNotMatch(androidHtml, /bg-orb/);
   assert.match(androidHtml, /Can't find your app\? Tap Other UPI apps\./);
   assert.match(androidHtml, /id="moreAppsPanel"/);
-  assert.match(androidHtml, />More apps</);
-  assert.match(androidHtml, /src="\/public\/upi-logos\/google-pay\.png"[^>]*loading="lazy" width="60" height="60"/);
-  assert.match(androidHtml, /class="app-logo-fallback app-grad-navi"[^>]*>N</);
-  assert.doesNotMatch(androidHtml, /<span class="preview-chip">/);
+  assert.match(androidHtml, /class="more-apps-link"[^>]*>More apps</);
+  assert.match(androidHtml, /src="\/public\/upi-logos\/google-pay\.png"[^>]*loading="lazy" width="56" height="56"/);
+  assert.match(androidHtml, /class="logo-fallback"[^>]*>S</);
+  assert.doesNotMatch(androidHtml, /class="preview-label"/);
   assert.doesNotMatch(androidHtml, /Admin Preview/);
+  assert.doesNotMatch(androidHtml, /in\.org\.npci\.upiapp/);
+  assert.doesNotMatch(androidHtml, /com\.naviapp/);
   assert.match(
     androidHtml,
     /intent:\/\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR#Intent;scheme=upi;package=com\.google\.android\.apps\.nbu\.paisa\.user;end/
   );
   assert.match(androidHtml, /package=com\.phonepe\.app;end/);
   assert.match(androidHtml, /package=net\.one97\.paytm;end/);
-  assert.match(androidHtml, /package=in\.org\.npci\.upiapp;end/);
   assert.match(androidHtml, /package=com\.dreamplug\.androidapp;end/);
   assert.match(androidHtml, /package=in\.amazon\.mShop\.android\.shopping;end/);
   assert.match(androidHtml, /package=com\.whatsapp;end/);
   assert.match(androidHtml, /package=money\.super\.payments;end/);
-  assert.match(androidHtml, /package=com\.naviapp;end/);
   assert.match(androidHtml, /package=com\.mobikwik_new;end/);
   assert.match(androidHtml, /package=com\.freecharge\.android;end/);
   assert.match(androidHtml, /package=indwin\.c3\.shareapp;end/);
@@ -1117,14 +1120,14 @@ test('UPI QR type selector: blank UPI flow, direct UPI QR immutability, set-by-n
   assert.match(iosHtml, /credpay:\/\/upi\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR/);
   assert.match(iosHtml, /data-link="upi:\/\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR"/);
 
-  // Preview picker works for admin with subtle Preview chip & without incrementing scan_count
+  // Preview picker works for admin with small gray Preview text & without incrementing scan_count
   const previewRes = await fetch(`${baseUrl}/admin/codes/${blankUpi1.id}/preview-picker`, {
     headers: { Cookie: adminJar.header() },
   });
   assert.equal(previewRes.status, 200);
   const previewHtml = await previewRes.text();
   assert.match(previewHtml, /Pay with/);
-  assert.match(previewHtml, /<span class="preview-chip">Preview<\/span>/);
+  assert.match(previewHtml, /<p class="preview-label">Preview<\/p>/);
   assert.doesNotMatch(previewHtml, /Admin Preview/);
   const afterPreviewList = await (
     await fetch(`${baseUrl}/admin/api/codes`, { headers: { Cookie: adminJar.header() } })

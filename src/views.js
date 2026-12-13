@@ -277,12 +277,12 @@ body{display:flex;align-items:center;justify-content:center}
 
 function renderPickerTile(app) {
   const iconHtml = app.logoUrl
-    ? `<img class="app-logo-img" src="${escapeHtml(app.logoUrl)}" alt="" loading="lazy" width="60" height="60" /><span class="app-logo-fallback app-grad-${escapeHtml(app.slug)} hidden" aria-hidden="true">${escapeHtml(app.short)}</span>`
-    : `<span class="app-logo-fallback app-grad-${escapeHtml(app.slug)}" aria-hidden="true">${escapeHtml(app.short)}</span>`;
+    ? `<img src="${escapeHtml(app.logoUrl)}" alt="" loading="lazy" width="56" height="56" /><span class="logo-fallback hidden" aria-hidden="true">${escapeHtml(app.short)}</span>`
+    : `<span class="logo-fallback" aria-hidden="true">${escapeHtml(app.short)}</span>`;
 
   return `
       <button type="button" class="app-tile" data-link="${escapeHtml(app.url)}">
-        <span class="app-icon-wrap">${iconHtml}</span>
+        <span class="logo-box">${iconHtml}</span>
         <span class="app-name">${escapeHtml(app.label)}</span>
       </button>`;
 }
@@ -303,47 +303,29 @@ function renderUpiPickerPage({ upiId, upiName, apps, nonce, isPreview = false })
 <meta name="referrer" content="no-referrer">
 <title>${escapeHtml(titleText)}</title>
 <style nonce="${safeNonce}">
-:root{color-scheme:light dark;--bg1:#f5f5f7;--bg2:#e8ecf4;--text:#1d1d1f;--muted:#6e6e73;--card:rgba(255,255,255,.55);--card-border:rgba(255,255,255,.7);--shadow:0 20px 60px rgba(0,0,0,.08);--pill-bg:rgba(255,255,255,.7);--pill-border:rgba(0,0,0,.06);--tile-bg:rgba(255,255,255,.6);--tile-border:rgba(255,255,255,.85);--tile-outline:rgba(0,0,0,.05);--more-bg:rgba(255,255,255,.5);--orb1:rgba(125,211,252,.45);--orb2:rgba(196,181,253,.45);--chip-bg:rgba(15,23,42,.08);--chip-text:#475569}
-@media(prefers-color-scheme:dark){:root{--bg1:#0b0d14;--bg2:#151926;--text:#f5f5f7;--muted:#a1a1aa;--card:rgba(28,30,42,.62);--card-border:rgba(255,255,255,.14);--shadow:0 20px 60px rgba(0,0,0,.45);--pill-bg:rgba(255,255,255,.08);--pill-border:rgba(255,255,255,.1);--tile-bg:rgba(255,255,255,.08);--tile-border:rgba(255,255,255,.14);--tile-outline:rgba(255,255,255,.08);--more-bg:rgba(255,255,255,.1);--orb1:rgba(56,189,248,.22);--orb2:rgba(167,139,250,.22);--chip-bg:rgba(255,255,255,.12);--chip-text:#d4d4d8}}
+:root{color-scheme:light dark;--page-bg:#fff;--text:#1d1d1f;--muted:#86868b;--card-bg:rgba(255,255,255,.7);--card-border:rgba(0,0,0,.06);--card-shadow:0 8px 30px rgba(0,0,0,.06);--fallback-bg:#f2f2f7;--fallback-text:#8e8e93}
+@media(prefers-color-scheme:dark){:root{--page-bg:#000;--text:#f5f5f7;--muted:#8e8e93;--card-bg:rgba(28,28,30,.7);--card-border:rgba(255,255,255,.08);--fallback-bg:#2c2c2e;--fallback-text:#aeaeb2}}
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;min-height:100%;font-family:-apple-system,"SF Pro Display",Inter,system-ui,sans-serif;color:var(--text);background:linear-gradient(155deg,var(--bg1) 0%,var(--bg2) 100%);-webkit-tap-highlight-color:transparent;overflow-x:hidden}
-body{position:relative;display:flex;align-items:center;justify-content:center;padding:20px 14px}
-.bg-orb{position:fixed;border-radius:999px;filter:blur(72px);pointer-events:none;z-index:0}
-.bg-orb-tl{width:280px;height:280px;top:-80px;left:-80px;background:var(--orb1)}
-.bg-orb-br{width:300px;height:300px;bottom:-90px;right:-90px;background:var(--orb2)}
-.picker-card{position:relative;z-index:1;width:100%;max-width:420px;padding:26px 18px 22px;border-radius:28px;background:var(--card);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);border:1px solid var(--card-border);box-shadow:var(--shadow)}
-.preview-chip{position:absolute;top:14px;right:16px;padding:3px 9px;border-radius:999px;background:var(--chip-bg);color:var(--chip-text);font-size:11px;font-weight:600;letter-spacing:.02em}
-.picker-header{text-align:center;margin:0 0 20px;padding:0 8px}
-.picker-title{margin:0 0 6px;font-size:22px;line-height:1.2;font-weight:600;letter-spacing:-.02em}
-.payee-name{margin:0 0 8px;font-size:15px;font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.upi-pill{display:inline-block;max-width:100%;padding:5px 12px;border-radius:999px;background:var(--pill-bg);border:1px solid var(--pill-border);color:var(--muted);font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
-.apps-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.apps-grid-more{margin-top:10px}
-.apps-grid-more.hidden,.hidden{display:none}
-.app-tile{appearance:none;width:100%;min-height:88px;padding:10px 6px 9px;border-radius:20px;background:var(--tile-bg);border:1px solid var(--tile-border);box-shadow:0 1px 2px var(--tile-outline);color:var(--text);font:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;cursor:pointer;transition:transform .14s cubic-bezier(.22,1,.36,1),background .15s ease}
-.app-tile:active{transform:scale(.96)}
-.app-icon-wrap{width:60px;height:60px;flex-shrink:0;display:flex;align-items:center;justify-content:center;border-radius:16px;overflow:hidden}
-.app-logo-img{display:block;width:60px;height:60px;border-radius:16px;object-fit:contain;background:#fff}
-.app-logo-fallback{width:60px;height:60px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:#fff;box-shadow:inset 0 1px 1px rgba(255,255,255,.35)}
-.app-grad-google-pay{background:linear-gradient(135deg,#4285f4,#34a853)}
-.app-grad-phonepe{background:linear-gradient(135deg,#6739b7,#9c4dcc)}
-.app-grad-paytm{background:linear-gradient(135deg,#00baf2,#002970)}
-.app-grad-bhim{background:linear-gradient(135deg,#ff7722,#138808)}
-.app-grad-cred{background:linear-gradient(135deg,#27272a,#09090b)}
-.app-grad-amazon-pay{background:linear-gradient(135deg,#f59e0b,#d97706)}
-.app-grad-whatsapp{background:linear-gradient(135deg,#25d366,#128c7e)}
-.app-grad-super-money{background:linear-gradient(135deg,#6366f1,#4338ca)}
-.app-grad-navi{background:linear-gradient(135deg,#7c3aed,#4f46e5)}
-.app-grad-mobikwik{background:linear-gradient(135deg,#0284c7,#0369a1)}
-.app-grad-freecharge{background:linear-gradient(135deg,#fb923c,#ea580c)}
-.app-grad-slice{background:linear-gradient(135deg,#a855f7,#7e22ce)}
-.app-grad-jupiter{background:linear-gradient(135deg,#f97316,#e11d48)}
-.app-grad-fi-money{background:linear-gradient(135deg,#10b981,#047857)}
-.app-grad-other{background:linear-gradient(135deg,#64748b,#334155)}
-.app-name{font-size:12px;line-height:1.2;font-weight:500;text-align:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.more-apps-btn{appearance:none;width:100%;margin-top:12px;padding:10px 14px;border-radius:14px;background:var(--more-bg);border:1px solid var(--tile-border);color:var(--text);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:transform .12s ease}
-.more-apps-btn:active{transform:scale(.98)}
-.picker-note{margin:14px 0 0;text-align:center;font-size:12px;color:var(--muted)}
+html,body{margin:0;padding:0;min-height:100%;font-family:-apple-system,"SF Pro Text",Inter,system-ui,sans-serif;background:var(--page-bg);color:var(--text);-webkit-tap-highlight-color:transparent}
+body{display:flex;align-items:center;justify-content:center;padding:20px 16px}
+.picker-card{width:100%;max-width:400px;padding:24px;border-radius:24px;background:var(--card-bg);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);border:1px solid var(--card-border);box-shadow:var(--card-shadow)}
+.preview-label{margin:0 0 8px;text-align:center;font-size:12px;color:var(--muted)}
+.picker-header{text-align:center;margin:0 0 22px}
+.picker-title{margin:0;font-size:20px;font-weight:600;line-height:1.25;letter-spacing:-.015em}
+.payee-name{margin:4px 0 0;font-size:14px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.upi-id{margin:4px 0 0;font-size:14px;font-weight:400;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.apps-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.apps-grid-more{margin-top:20px}
+.hidden{display:none}
+.app-tile{appearance:none;background:transparent;border:none;padding:0;margin:0;color:inherit;font:inherit;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer}
+.app-tile:active{opacity:.6}
+.logo-box{width:56px;height:56px;border-radius:14px;overflow:hidden;background:#fff;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.logo-box img{width:100%;height:100%;object-fit:contain;padding:6px;display:block}
+.logo-fallback{width:56px;height:56px;border-radius:14px;background:var(--fallback-bg);color:var(--fallback-text);display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:600}
+.app-name{font-size:12px;font-weight:400;line-height:1.25;color:var(--muted);text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.more-apps-link{appearance:none;background:transparent;border:none;display:block;margin:18px auto 0;padding:4px 8px;font:inherit;font-size:13px;font-weight:400;color:var(--muted);cursor:pointer;text-decoration:underline}
+.more-apps-link:active{opacity:.6}
+.picker-note{margin:16px 0 0;text-align:center;font-size:12px;color:var(--muted)}
 </style>
 <script nonce="${safeNonce}">
 document.addEventListener("click",function(e){
@@ -353,14 +335,14 @@ document.addEventListener("click",function(e){
   if(m){
     var panel=document.getElementById("moreAppsPanel");
     if(!panel)return;
-    var open=panel.classList.toggle("hidden");
-    m.setAttribute("aria-expanded",String(!open));
-    m.textContent=open?"More apps":"Less apps";
+    var hidden=panel.classList.toggle("hidden");
+    m.setAttribute("aria-expanded",String(!hidden));
+    m.textContent=hidden?"More apps":"Less apps";
   }
 });
 document.addEventListener("error",function(e){
   var img=e.target;
-  if(img&&img.classList&&img.classList.contains("app-logo-img")){
+  if(img&&img.tagName==="IMG"&&img.parentElement&&img.parentElement.classList.contains("logo-box")){
     img.classList.add("hidden");
     var fb=img.nextElementSibling;
     if(fb)fb.classList.remove("hidden");
@@ -369,14 +351,12 @@ document.addEventListener("error",function(e){
 </script>
 </head>
 <body>
-<span class="bg-orb bg-orb-tl" aria-hidden="true"></span>
-<span class="bg-orb bg-orb-br" aria-hidden="true"></span>
 <main class="picker-card">
-  ${isPreview ? '<span class="preview-chip">Preview</span>' : ''}
+  ${isPreview ? '<p class="preview-label">Preview</p>' : ''}
   <header class="picker-header">
     <h1 class="picker-title">Pay with</h1>
     ${upiName ? `<p class="payee-name">${escapeHtml(upiName)}</p>` : ''}
-    <p class="upi-pill">${escapeHtml(upiId)}</p>
+    <p class="upi-id">${escapeHtml(upiId)}</p>
   </header>
   <div class="apps-grid">${primaryHtml}
   </div>
@@ -384,7 +364,7 @@ document.addEventListener("error",function(e){
     extraApps.length > 0
       ? `<div id="moreAppsPanel" class="apps-grid apps-grid-more hidden">${extraHtml}
   </div>
-  <button type="button" id="moreAppsBtn" class="more-apps-btn" aria-expanded="false">More apps</button>`
+  <button type="button" id="moreAppsBtn" class="more-apps-link" aria-expanded="false">More apps</button>`
       : ''
   }
   <p class="picker-note">Can't find your app? Tap Other UPI apps.</p>
