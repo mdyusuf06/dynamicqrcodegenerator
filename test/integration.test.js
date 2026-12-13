@@ -536,11 +536,8 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.equal(svgRes.status, 200);
     const svgText = await svgRes.text();
     assert.ok(svgText.includes('<svg'));
-    assert.ok(svgText.includes('<text'));
-    assert.ok(svgText.includes('font-family="Inter, Arial, Helvetica, sans-serif"'));
-    assert.ok(svgText.includes('font-weight="600"'));
+    assert.ok(!svgText.includes('<text'), 'SVG label must be converted to vector <path>, not <text>');
     assert.ok(svgText.includes('fill="#111"'));
-    assert.ok(svgText.includes('#001'));
     assert.ok(!svgText.includes(code1.id), 'SVG must not display the random short ID');
 
     const printRes = await fetch(`${baseUrl}/admin/print`, {
@@ -548,10 +545,10 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     });
     assert.equal(printRes.status, 200);
     const printHtml = await printRes.text();
-    assert.ok(printHtml.includes('#001'));
     assert.ok(!printHtml.includes(code1.id), 'Printable sheet must not show the random short ID');
     assert.ok(printHtml.includes('<svg'));
-    assert.ok(printHtml.includes('<text'));
+    assert.ok(!printHtml.includes('<text'), 'Printable sheet QR SVGs must use vector <path> labels');
+    assert.ok(printHtml.includes('fill="#111"'));
   }
 
   // 15b. Set link manually by number (2 or #002), reject non-numeric IDs, and enforce lock

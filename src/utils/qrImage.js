@@ -1,6 +1,22 @@
+const fs = require('fs');
+const path = require('path');
 const QRCode = require('qrcode');
 const sharp = require('sharp');
-const { formatCodeNumber, escapeHtml } = require('./qr');
+const opentype = require('opentype.js');
+const { formatCodeNumber } = require('./qr');
+
+const FONT_PATH = path.join(__dirname, '../../assets/fonts/Roboto-Bold.ttf');
+let cachedFont = null;
+
+function getFont() {
+  if (!cachedFont) {
+    const buf = fs.readFileSync(FONT_PATH);
+    cachedFont = opentype.parse(
+      buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
+    );
+  }
+  return cachedFont;
+}
 
 function buildQrModulesPath(qrUrl, margin = 4) {
   const qr = QRCode.create(qrUrl, { errorCorrectionLevel: 'M' });
@@ -21,31 +37,44 @@ function buildQrModulesPath(qrUrl, margin = 4) {
 }
 
 /**
- * Generates a vector QR SVG with a quiet-zone margin and a single centered #number
- * <text> label underneath on a white background.
+ * Generates a pure vector QR SVG with a quiet-zone margin and a single centered
+ * #number label converted to vector <path> via opentype.js (no SVG <text>).
  */
 function generateLabeledQrSvg({ qrUrl, number, width = 400 }) {
   const numLabel = formatCodeNumber(number);
   const { d, totalModules } = buildQrModulesPath(qrUrl, 4);
 
-  const fontSize = Math.round(width * 0.06); // ~6% of QR width
-  const labelBandHeight = Math.round(width * 0.09);
-  const totalHeight = width + labelBandHeight;
+  const fontSize = Math.round(width * 0.07); // ~7% of QR width
+  const gap = Math.round(width * 0.015);
+  const bottomPadding = Math.round(width * 0.06);
+
+  const font = getFont();
+  const measurePath = font.getPath(numLabel, 0, 0, fontSize);
+  const bbox = measurePath.getBoundingBox();
+  const textWidth = bbox.x2 - bbox.x1;
+  const textHeight = bbox.y2 - bbox.y1;
+
+  const x = (width - textWidth) / 2 - bbox.x1;
+  const y = width + gap - bbox.y1;
+  const totalHeight = Math.ceil(width + gap + textHeight + bottomPadding);
+
+  const labelPath = font.getPath(numLabel, x, y, fontSize);
+  labelPath.fill = '#111';
+  const labelPathSvg = labelPath.toSVG(2);
+
   const qrScale = width / totalModules;
-  const textY = width + Math.round(fontSize * 0.45);
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${totalHeight}" width="${width}" height="${totalHeight}">
   <rect width="${width}" height="${totalHeight}" fill="#ffffff"/>
   <g transform="scale(${qrScale})">
     <path d="${d}" fill="#000000" shape-rendering="crispEdges"/>
   </g>
-  <text x="${width / 2}" y="${textY}" text-anchor="middle" font-family="Inter, Arial, Helvetica, sans-serif" font-weight="600" font-size="${fontSize}" fill="#111">${escapeHtml(numLabel)}</text>
+  ${labelPathSvg}
 </svg>`;
 }
 
 /**
- * Rasterizes the labeled SVG at high resolution (>= 1000px wide) using sharp
- * so both QR modules and label text remain crisp.
+ * Rasterizes the pure path-based SVG at high resolution (>= 1000px wide) using sharp.
  */
 async function generateLabeledQrPng({ qrUrl, number, width = 1200 }) {
   const targetWidth = Math.max(1000, width);
