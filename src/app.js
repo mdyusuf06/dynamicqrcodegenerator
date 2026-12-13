@@ -71,9 +71,8 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
     })
   );
 
-  // Serve only static CSS and JS assets (never serve admin.html directly)
-  app.use('/css', express.static(path.join(__dirname, '..', 'public', 'css')));
-  app.use('/js', express.static(path.join(__dirname, '..', 'public', 'js')));
+  // Serve static assets from public/ using an absolute path (views/ remains protected)
+  app.use(express.static(path.join(__dirname, '../public')));
 
   const { loginLimiter, passwordActionLimiter } = createRateLimiters(rateLimitOptions);
 
@@ -226,7 +225,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
   // ---------------------------------------------------------------------------
   app.get('/admin', requireAdminPage, (req, res) => {
     ensureCsrfToken(req);
-    return res.sendFile(path.join(__dirname, '..', 'views', 'admin.html'));
+    return res.sendFile(path.join(__dirname, '../views/admin.html'));
   });
 
   app.get('/admin/print', requireAdminPage, async (req, res, next) => {

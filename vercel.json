@@ -1,14 +1,5 @@
 {
-  "version": 2,
-  "functions": {
-    "src/app.js": {
-      "includeFiles": "{views,public}/**"
-    }
-  },
   "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/src/app.js"
-    }
+    { "source": "/(.*)", "destination": "/api/index" }
   ]
 }
