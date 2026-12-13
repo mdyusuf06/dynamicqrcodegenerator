@@ -47,6 +47,16 @@ function formatCodeNumber(num) {
   return `#${String(Math.trunc(n)).padStart(3, '0')}`;
 }
 
+const BLOCKED_SCHEMES = new Set(['javascript', 'data', 'vbscript', 'file', 'blob']);
+
+/**
+ * Checks whether a string uses the http: or https: scheme.
+ */
+function isHttpScheme(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  return /^https?:\/\//i.test(rawUrl.trim());
+}
+
 /**
  * Validates that a destination URL uses http: or https: and has no control chars.
  */
@@ -62,6 +72,61 @@ function isValidHttpUrl(rawUrl) {
   } catch {
     return false;
   }
+}
+
+/**
+ * Validates any destination URL (http/https or app deep links like upi://, tel:, mailto:, etc.).
+ * Blocks dangerous schemes (javascript:, data:, vbscript:, file:, blob:).
+ * Preserves the trimmed value exactly as entered without re-encoding.
+ */
+function validateDestinationUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') {
+    return { valid: false, error: 'Destination link is required.' };
+  }
+
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: false, error: 'Destination link is required.' };
+  }
+  if (trimmed.length > 2048) {
+    return { valid: false, error: 'Destination link must be 2048 characters or fewer.' };
+  }
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return { valid: false, error: 'Destination link contains invalid control characters.' };
+  }
+
+  const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):(.*)$/.exec(trimmed);
+  if (!match) {
+    return {
+      valid: false,
+      error: 'Link must include a valid scheme (e.g. https://… or upi://pay?…).',
+    };
+  }
+
+  const scheme = match[1].toLowerCase();
+  const rest = match[2];
+
+  if (BLOCKED_SCHEMES.has(scheme)) {
+    return {
+      valid: false,
+      error: `The "${scheme}:" URL scheme is blocked for security reasons.`,
+    };
+  }
+
+  if (!rest || !rest.trim() || (rest.startsWith('//') && !rest.slice(2).trim())) {
+    return {
+      valid: false,
+      error: 'Destination link must include content after the scheme.',
+    };
+  }
+
+  if (scheme === 'http' || scheme === 'https') {
+    if (!isValidHttpUrl(trimmed)) {
+      return { valid: false, error: 'Please enter a valid http:// or https:// URL.' };
+    }
+  }
+
+  return { valid: true, value: trimmed, scheme };
 }
 
 /**
@@ -119,7 +184,9 @@ module.exports = {
   isValidCodeId,
   parseCodeNumber,
   formatCodeNumber,
+  isHttpScheme,
   isValidHttpUrl,
+  validateDestinationUrl,
   normalizeBaseUrl,
   buildQrUrl,
   sanitizeNextPath,

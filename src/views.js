@@ -102,17 +102,21 @@ function renderAdminActivationPage({ code, csrfToken }) {
 
     <form id="activationForm" class="stack-md">
       <div class="field">
-        <label for="destinationInput" class="label">Destination URL</label>
+        <label for="destinationInput" class="label">Destination Link</label>
         <input
           id="destinationInput"
           name="destination"
-          type="url"
+          type="text"
+          inputmode="url"
+          autocapitalize="off"
+          autocomplete="off"
+          spellcheck="false"
           class="input mono"
-          placeholder="https://example.com"
+          placeholder="https://… or upi://pay?…"
           required
           autofocus
         />
-        <span class="help-text">Must start with http:// or https://. Once saved, this code becomes locked.</span>
+        <span class="help-text">Any link, e.g. https://… or upi://pay?…. Once saved, this code becomes locked.</span>
       </div>
 
       <div class="btn-row">
@@ -186,9 +190,42 @@ function renderPrintableSheet({ items, filterLabel }) {
 </html>`;
 }
 
+function renderAppRedirectPage({ destination, nonce }) {
+  const safeJsonLink = JSON.stringify(destination)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\//g, '\\/')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Opening App…</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+  <script nonce="${escapeHtml(nonce)}">window.location.replace(${safeJsonLink});</script>
+</head>
+<body class="page-center">
+  <main class="card card-narrow text-center stack-md">
+    <div class="icon-badge neutral" aria-hidden="true">QR</div>
+    <h1 class="heading-md">Opening App…</h1>
+    <p class="text-muted text-sm">If your app does not open automatically, tap the button below.</p>
+    <a href="${escapeHtml(destination)}" rel="noopener noreferrer" class="btn btn-primary btn-full btn-lg">
+      Open app
+    </a>
+  </main>
+</body>
+</html>`;
+}
+
 module.exports = {
   renderNeutralMessagePage,
   renderLoginPage,
   renderAdminActivationPage,
   renderPrintableSheet,
+  renderAppRedirectPage,
 };

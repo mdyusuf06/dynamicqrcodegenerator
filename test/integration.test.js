@@ -5,7 +5,12 @@ const sharp = require('sharp');
 
 const { loadConfig } = require('../src/config');
 const { createCodesRepo } = require('../src/db/codesRepo');
-const { buildQrUrl, normalizeBaseUrl, sanitizeNextPath } = require('../src/utils/qr');
+const {
+  buildQrUrl,
+  normalizeBaseUrl,
+  sanitizeNextPath,
+  validateDestinationUrl,
+} = require('../src/utils/qr');
 const appModule = require('../src/app');
 const createApp = appModule.createApp;
 
@@ -372,6 +377,7 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
 
   const code1 = codes[0];
   const code2 = codes[1];
+  const code3 = codes[2];
 
   // 8. Unauthenticated scan of blank QR code redirects to /login?next=/q/<id>; post-login redirects back to /q/<id>
   {
@@ -417,8 +423,15 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.ok(html.includes('Cancel'));
   }
 
-  // 10. Reject invalid non-http(s) destination URL (open redirect / XSS defense)
-  {
+  // 10. Reject dangerous schemes (javascript:, data:, vbscript:, file:, blob:) with clear errors
+  for (const badUrl of [
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+    'file:///etc/passwd',
+    'blob:https://example.com/123',
+    'not-a-valid-url',
+  ]) {
     const res = await fetch(`${baseUrl}/admin/api/codes/${code1.id}/destination`, {
       method: 'POST',
       headers: {
@@ -426,9 +439,11 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
         Cookie: adminJar.header(),
         'X-CSRF-Token': csrfToken,
       },
-      body: JSON.stringify({ destination: 'javascript:alert(1)' }),
+      body: JSON.stringify({ destination: badUrl }),
     });
-    assert.equal(res.status, 400);
+    assert.equal(res.status, 400, `Should reject ${badUrl}`);
+    const errBody = await res.json();
+    assert.ok(errBody.error && errBody.error.length > 5);
   }
 
   // 11. Set initial link on blank code -> sets destination & locks it
@@ -613,6 +628,56 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.equal(lockedOverwrite.status, 409);
     const lockedBody = await lockedOverwrite.json();
     assert.equal(lockedBody.locked, true);
+  }
+
+  // 15c. Save UPI deep link verbatim via #003, scan /q/:id -> HTML app redirect + Open app + scan_count
+  {
+    const upiLink = 'upi://pay?pa=name@bank&pn=Name&cu=INR';
+    const setUpiRes = await fetch(`${baseUrl}/admin/api/codes/set-by-identifier`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ identifier: '#003', destination: `  ${upiLink}  ` }),
+    });
+    assert.equal(setUpiRes.status, 200);
+    const upiBody = await setUpiRes.json();
+    assert.equal(upiBody.code.destination, upiLink);
+    assert.equal(upiBody.code.locked, true);
+
+    const upiScan = await fetch(`${baseUrl}/q/${code3.id}`, { redirect: 'manual' });
+    assert.equal(upiScan.status, 200);
+    assert.equal(upiScan.headers.get('referrer-policy'), 'no-referrer');
+    const upiHtml = await upiScan.text();
+    assert.ok(upiHtml.includes('window.location.replace("upi:\\/\\/pay?pa=name@bank\\u0026pn=Name\\u0026cu=INR")'));
+    assert.ok(upiHtml.includes('Open app'));
+    assert.ok(upiHtml.includes('href="upi://pay?pa=name@bank&amp;pn=Name&amp;cu=INR"'));
+
+    const listAfterUpi = await (
+      await fetch(`${baseUrl}/admin/api/codes`, { headers: { Cookie: adminJar.header() } })
+    ).json();
+    const updated3 = listAfterUpi.codes.find((c) => c.id === code3.id);
+    assert.equal(updated3.scan_count, 1);
+
+    // Verify all allowed app schemes validate verbatim without re-encoding
+    for (const appLink of [
+      'tel:+919999999999',
+      'mailto:hi@example.com?subject=Hello World',
+      'sms:+919999999999?body=Hi',
+      'whatsapp://send?text=Hello',
+      'tg://resolve?domain=tapto',
+      'intent://scan/#Intent;scheme=zxing;end',
+      'market://details?id=com.example.app',
+      'phonepe://pay?pa=test@ybl',
+      'paytmmp://pay?pa=test@paytm',
+      'gpay://upi/pay?pa=test@okaxis',
+    ]) {
+      const check = validateDestinationUrl(appLink);
+      assert.equal(check.valid, true, `Should accept ${appLink}`);
+      assert.equal(check.value, appLink);
+    }
   }
 
   // 16. Delete code requires admin password and returns 404 on subsequent scan

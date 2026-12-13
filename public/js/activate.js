@@ -34,7 +34,7 @@
 
       const rawValue = destinationInput.value.trim();
       if (!rawValue) {
-        showAlert('Please enter a valid http:// or https:// URL.', true);
+        showAlert('Please enter a valid link, e.g. https://… or upi://pay?….', true);
         return;
       }
 

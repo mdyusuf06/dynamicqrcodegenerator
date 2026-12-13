@@ -303,6 +303,11 @@ a:hover {
   width: 100%;
 }
 
+.btn-lg {
+  padding: 0.85rem 1.25rem;
+  font-size: 1rem;
+}
+
 .btn-primary {
   background: var(--primary);
   color: #ffffff;
@@ -648,6 +653,24 @@ a:hover {
   flex-direction: column;
   gap: 0.35rem;
   max-width: 320px;
+}
+
+.dest-truncated-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.35rem 0.5rem;
+}
+
+.dest-truncated {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .actions-cell {

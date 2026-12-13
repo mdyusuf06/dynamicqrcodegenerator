@@ -172,12 +172,16 @@
     );
   }
 
+  function isHttpUrl(url) {
+    return /^https?:\/\//i.test(String(url || '').trim());
+  }
+
   function renderDestinationControl(code) {
     const isBlank = !code.destination;
     if (isBlank) {
       return (
         '<form class="dest-form" data-action="set-link" data-id="' + esc(code.id) + '">' +
-        '<input type="url" class="input mono text-xs" name="destination" placeholder="https://example.com" required />' +
+        '<input type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" class="input mono text-xs" name="destination" placeholder="https://… or upi://pay?…" required />' +
         '<button type="submit" class="btn btn-primary btn-xs">Save</button>' +
         '</form>'
       );
@@ -186,18 +190,25 @@
     if (!code.locked) {
       return (
         '<form class="dest-form" data-action="save-unlocked" data-id="' + esc(code.id) + '">' +
-        '<input type="url" class="input mono text-xs" name="destination" value="' + esc(code.destination) + '" required />' +
+        '<input type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" class="input mono text-xs" name="destination" value="' + esc(code.destination) + '" required />' +
         '<button type="submit" class="btn btn-primary btn-xs">Save &amp; Lock</button>' +
         '<button type="button" class="btn btn-secondary btn-xs" data-action="relock" data-id="' + esc(code.id) + '">Cancel</button>' +
         '</form>'
       );
     }
 
+    const openLinkHtml = isHttpUrl(code.destination)
+      ? '<a href="' + esc(code.destination) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Open</a>'
+      : '';
+
     return (
       '<div class="dest-readonly">' +
-      '<input type="text" class="input mono text-xs" value="' + esc(code.destination) + '" readonly />' +
+      '<div class="dest-truncated-row">' +
+      '<span class="dest-truncated mono text-xs" title="' + esc(code.destination) + '">' + esc(code.destination) + '</span>' +
+      '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-dest" data-id="' + esc(code.id) + '">Copy</button>' +
+      '</div>' +
       '<div class="actions-cell">' +
-      '<a href="' + esc(code.destination) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Open</a>' +
+      openLinkHtml +
       '<button type="button" class="btn btn-warning btn-xs" data-action="unlock" data-id="' + esc(code.id) + '">Unlock to edit</button>' +
       '</div>' +
       '</div>'
@@ -661,6 +672,34 @@
     if (!code) return;
 
     const numLabel = formatNumberLabel(code.number);
+
+    if (action === 'copy-dest') {
+      const text = code.destination || '';
+      if (!text) return;
+      const markCopied = function () {
+        const prev = btn.textContent;
+        btn.textContent = 'Copied!';
+        setTimeout(function () {
+          btn.textContent = prev;
+        }, 1500);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(markCopied).catch(function () {});
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.className = 'sr-only';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          markCopied();
+        } catch (_) {}
+        document.body.removeChild(ta);
+      }
+      return;
+    }
 
     if (action === 'unlock') {
       openPasswordModal({

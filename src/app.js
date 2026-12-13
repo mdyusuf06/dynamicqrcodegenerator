@@ -14,7 +14,8 @@ const { createCodesRepo } = require('./db/codesRepo');
 const {
   isValidCodeId,
   parseCodeNumber,
-  isValidHttpUrl,
+  isHttpScheme,
+  validateDestinationUrl,
   normalizeBaseUrl,
   buildQrUrl,
   formatCodeNumber,
@@ -36,6 +37,7 @@ const {
   renderLoginPage,
   renderAdminActivationPage,
   renderPrintableSheet,
+  renderAppRedirectPage,
 } = require('./views');
 
 function createApp({ config, codesRepo, rateLimitOptions = {} }) {
@@ -127,9 +129,10 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         );
       }
 
-      // Active QR code -> increment scan count atomically & issue 302 redirect
+      // Active QR code -> increment scan count atomically & redirect
       if (code.destination) {
-        if (!isValidHttpUrl(code.destination)) {
+        const destCheck = validateDestinationUrl(code.destination);
+        if (!destCheck.valid) {
           return res.status(500).send(
             renderNeutralMessagePage({
               title: 'Invalid Destination',
@@ -145,7 +148,23 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           console.error('Failed to increment scan_count for code:', code.id);
         }
 
-        return res.redirect(302, code.destination);
+        if (isHttpScheme(destCheck.value)) {
+          return res.redirect(302, destCheck.value);
+        }
+
+        // Non-http(s) deep links (upi://, tel:, mailto:, etc.): serve immediate JS redirect + "Open app" fallback
+        const nonce = crypto.randomBytes(16).toString('base64');
+        res.setHeader('Referrer-Policy', 'no-referrer');
+        res.setHeader(
+          'Content-Security-Policy',
+          `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self'; style-src-attr 'none'; img-src 'self' data:; frame-ancestors 'none'`
+        );
+        return res.status(200).send(
+          renderAppRedirectPage({
+            destination: destCheck.value,
+            nonce,
+          })
+        );
       }
 
       // Blank QR code:
@@ -341,16 +360,18 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
     try {
       const rawNumber =
         req.body && (req.body.number !== undefined ? req.body.number : req.body.identifier);
-      const destination =
-        req.body && typeof req.body.destination === 'string' ? req.body.destination.trim() : '';
+      const rawDestination =
+        req.body && typeof req.body.destination === 'string' ? req.body.destination : '';
 
       const num = parseCodeNumber(rawNumber);
       if (num === null) {
         return res.status(400).json({ error: 'Please enter a valid QR number (e.g. 4 or #004).' });
       }
-      if (!isValidHttpUrl(destination)) {
-        return res.status(400).json({ error: 'Destination must be a valid http:// or https:// URL.' });
+      const destCheck = validateDestinationUrl(rawDestination);
+      if (!destCheck.valid) {
+        return res.status(400).json({ error: destCheck.error });
       }
+      const destination = destCheck.value;
 
       const existing = await codesRepo.getCodeByNumber(num);
       if (!existing) {
@@ -452,12 +473,14 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(400).json({ error: 'Invalid QR code ID.' });
       }
 
-      const destination =
-        req.body && typeof req.body.destination === 'string' ? req.body.destination.trim() : '';
+      const rawDestination =
+        req.body && typeof req.body.destination === 'string' ? req.body.destination : '';
 
-      if (!isValidHttpUrl(destination)) {
-        return res.status(400).json({ error: 'Destination must be a valid http:// or https:// URL.' });
+      const destCheck = validateDestinationUrl(rawDestination);
+      if (!destCheck.valid) {
+        return res.status(400).json({ error: destCheck.error });
       }
+      const destination = destCheck.value;
 
       const updated = await codesRepo.setInitialDestination(id, destination);
       if (!updated) {
@@ -557,12 +580,14 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(400).json({ error: 'Invalid QR code ID.' });
       }
 
-      const destination =
-        req.body && typeof req.body.destination === 'string' ? req.body.destination.trim() : '';
+      const rawDestination =
+        req.body && typeof req.body.destination === 'string' ? req.body.destination : '';
 
-      if (!isValidHttpUrl(destination)) {
-        return res.status(400).json({ error: 'Destination must be a valid http:// or https:// URL.' });
+      const destCheck = validateDestinationUrl(rawDestination);
+      if (!destCheck.valid) {
+        return res.status(400).json({ error: destCheck.error });
       }
+      const destination = destCheck.value;
 
       const updated = await codesRepo.updateUnlockedDestination(id, destination);
       if (!updated) {
