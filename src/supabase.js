@@ -17,4 +17,24 @@ function createSupabaseClient(supabaseUrl, supabaseSecretKey) {
   });
 }
 
-module.exports = { createSupabaseClient };
+/**
+ * Lazily instantiates and caches the Supabase client on first DB access
+ * instead of at module import time.
+ */
+function createLazySupabaseClient(supabaseUrl, supabaseSecretKey) {
+  let cachedClient = undefined;
+
+  return {
+    getClient() {
+      if (cachedClient === undefined) {
+        cachedClient = createSupabaseClient(supabaseUrl, supabaseSecretKey);
+      }
+      return cachedClient;
+    },
+  };
+}
+
+module.exports = {
+  createSupabaseClient,
+  createLazySupabaseClient,
+};

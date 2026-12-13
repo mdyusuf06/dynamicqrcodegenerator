@@ -2,10 +2,10 @@
   "name": "dynamic-qr-manager",
   "version": "1.0.0",
   "description": "Full-stack Dynamic QR Code Manager with Supabase Postgres backend and password-protected admin dashboard",
-  "main": "server.js",
+  "main": "src/server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js",
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
     "test": "node test/integration.test.js"
   },
   "keywords": [

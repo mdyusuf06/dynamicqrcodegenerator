@@ -4,7 +4,8 @@ const http = require('node:http');
 
 const { loadConfig } = require('../src/config');
 const { createCodesRepo } = require('../src/db/codesRepo');
-const { createApp } = require('../src/app');
+const appModule = require('../src/app');
+const createApp = appModule.createApp;
 
 /**
  * In-memory Supabase client stub that faithfully mirrors Postgres + PostgREST
@@ -611,11 +612,13 @@ test('Vercel entrypoint & config handle SUPABASE_SECRET_KEY, fallback, and missi
   ]);
   assert.equal(missingCfg.adminPasswordHash, null);
 
-  // Verify unconfigured app returns 503 gracefully instead of crashing
-  const { createSupabaseClient } = require('../src/supabase');
+  // Verify lazy Supabase client + unconfigured app returns 503 gracefully instead of crashing
+  const { createSupabaseClient, createLazySupabaseClient } = require('../src/supabase');
   const nullSb = createSupabaseClient(missingCfg.supabaseUrl, missingCfg.supabaseSecretKey);
   assert.equal(nullSb, null);
-  const unconfiguredApp = createApp({ config: missingCfg, codesRepo: createCodesRepo(nullSb) });
+  const lazyNull = createLazySupabaseClient(missingCfg.supabaseUrl, missingCfg.supabaseSecretKey);
+  assert.equal(lazyNull.getClient(), null);
+  const unconfiguredApp = createApp({ config: missingCfg, codesRepo: createCodesRepo(lazyNull) });
   const server = http.createServer(unconfiguredApp);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
@@ -627,4 +630,9 @@ test('Vercel entrypoint & config handle SUPABASE_SECRET_KEY, fallback, and missi
 
   const loginRes = await fetch(`http://127.0.0.1:${port}/login`);
   assert.equal(loginRes.status, 200);
+
+  // Verify src/app.js exports the Express app function directly (not { app })
+  const exportedApp = require('../src/app');
+  assert.equal(typeof exportedApp, 'function');
+  assert.equal(typeof exportedApp.handle, 'function');
 });

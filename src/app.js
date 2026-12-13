@@ -1,3 +1,5 @@
+require('dotenv').config();
+
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
@@ -5,6 +7,10 @@ const cookieSession = require('cookie-session');
 const helmet = require('helmet');
 const bcrypt = require('bcrypt');
 const QRCode = require('qrcode');
+
+const { loadConfig } = require('./config');
+const { createLazySupabaseClient } = require('./supabase');
+const { createCodesRepo } = require('./db/codesRepo');
 
 const {
   isValidCodeId,
@@ -580,4 +586,14 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
   return app;
 }
 
-module.exports = { createApp };
+const defaultConfig = loadConfig();
+const defaultLazySupabase = createLazySupabaseClient(
+  defaultConfig.supabaseUrl,
+  defaultConfig.supabaseSecretKey
+);
+const defaultCodesRepo = createCodesRepo(defaultLazySupabase);
+const app = createApp({ config: defaultConfig, codesRepo: defaultCodesRepo });
+
+app.createApp = createApp;
+
+module.exports = app;

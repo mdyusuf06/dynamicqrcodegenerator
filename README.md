@@ -113,7 +113,7 @@ Open:
 ## 4. Production Deployment (Vercel or Node Host)
 
 ### Deploying to Vercel
-This repository includes [`api/index.js`](./api/index.js) and [`vercel.json`](./vercel.json) configured for Vercel serverless deployment (`cookie-session` signed cookies, `trust proxy = 1`, no local filesystem writes).
+This repository includes [`src/app.js`](./src/app.js) (which exports the Express `app` directly with a lazy Supabase client) and [`vercel.json`](./vercel.json) configured for Vercel deployment (`cookie-session` signed cookies, `trust proxy = 1`, no local filesystem writes).
 
 1. Connect the repository to Vercel.
 2. Add the following Environment Variables in **Vercel Project Settings → Environment Variables**:
@@ -122,9 +122,9 @@ This repository includes [`api/index.js`](./api/index.js) and [`vercel.json`](./
    - `SESSION_SECRET=<64-byte-hex-secret>`
    - `SUPABASE_URL=https://fdpqmggzgbnmajllyvhe.supabase.co`
    - `SUPABASE_SECRET_KEY=<your-supabase-secret-or-service-role-key>`
-3. Deploy — all routes (`/(.*)`) rewrite to `/api/index`.
+3. Deploy — all routes (`/(.*)`) rewrite to `/src/app.js`.
 
 ### Deploying to Render / Railway / VPS
 1. Set `NODE_ENV=production` and the same environment variables above.
-2. Start command: `npm start` (runs `node server.js`, which delegates to `api/index.js`).
+2. Start command: `npm start` (runs `node src/server.js`).
 3. Ensure HTTPS is enabled (`trust proxy` is configured in Express so `secure` signed session cookies and rate limiting work behind proxies).

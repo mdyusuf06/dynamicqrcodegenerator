@@ -2,16 +2,22 @@ const { generateShortId } = require('../utils/qr');
 
 /**
  * Data access layer for public.codes using @supabase/supabase-js.
+ * Accepts either a Supabase client instance or a lazy { getClient() } provider.
  * All errors are sanitized so database details/keys are never exposed to callers.
  */
-function createCodesRepo(supabase) {
+function createCodesRepo(supabaseOrProvider) {
   function requireDb() {
-    if (!supabase) {
+    const db =
+      supabaseOrProvider && typeof supabaseOrProvider.getClient === 'function'
+        ? supabaseOrProvider.getClient()
+        : supabaseOrProvider;
+
+    if (!db) {
       const err = new Error('Database is not configured. Check SUPABASE_URL and SUPABASE_SECRET_KEY.');
       err.statusCode = 503;
       throw err;
     }
-    return supabase;
+    return db;
   }
 
   async function listCodes() {
