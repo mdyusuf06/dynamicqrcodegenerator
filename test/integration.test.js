@@ -536,13 +536,21 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     const meta = await sharp(pngBuf).metadata();
     assert.ok(meta.width >= 1000, `PNG width (${meta.width}) must be at least 1000px`);
     assert.equal(meta.width, 1200);
-    assert.ok(meta.height > 1200, 'PNG height must include bottom label strip');
-    // Verify label strip contains dark rendered text pixels
+    assert.ok(meta.height > 1200 && meta.height < 1330, `PNG height (${meta.height}) should be tightly fitted`);
+    // Verify label strip (~82%-92% down) contains dark rendered text pixels
+    const labelTop = Math.floor(meta.height * 0.82);
+    const labelH = Math.floor(meta.height * 0.1);
     const labelPixels = await sharp(pngBuf)
-      .extract({ left: 0, top: 1200, width: 1200, height: meta.height - 1200 })
+      .extract({ left: 0, top: labelTop, width: 1200, height: labelH })
       .raw()
       .toBuffer();
     assert.ok(labelPixels.some((b) => b < 100), 'PNG label strip must contain dark text pixels');
+    // Verify bottom quiet-zone margin is white
+    const bottomPad = await sharp(pngBuf)
+      .extract({ left: 0, top: meta.height - 40, width: 1200, height: 40 })
+      .raw()
+      .toBuffer();
+    assert.ok(bottomPad.every((b) => b >= 250), 'Bottom margin below label must be clean white');
 
     const svgRes = await fetch(`${baseUrl}/admin/api/codes/${code1.id}/qr.svg`, {
       headers: { Cookie: adminJar.header() },

@@ -33,20 +33,24 @@ function buildQrModulesPath(qrUrl, margin = 4) {
     }
   }
 
-  return { d, totalModules };
+  return { d, size, margin, totalModules };
 }
 
 /**
- * Generates a pure vector QR SVG with a quiet-zone margin and a single centered
- * #number label converted to vector <path> via opentype.js (no SVG <text>).
+ * Generates a pure vector QR SVG with equal 4-module quiet-zone padding around
+ * top/left/right and below the #number label, with a ~3% gap below the QR modules.
  */
 function generateLabeledQrSvg({ qrUrl, number, width = 400 }) {
   const numLabel = formatCodeNumber(number);
-  const { d, totalModules } = buildQrModulesPath(qrUrl, 4);
+  const { d, size, margin, totalModules } = buildQrModulesPath(qrUrl, 4);
 
+  const qrScale = width / totalModules;
+  const sidePadding = margin * qrScale;
+  const qrBottomY = (margin + size) * qrScale;
+
+  const gap = Math.round(width * 0.03); // ~3% of QR width
   const fontSize = Math.round(width * 0.07); // ~7% of QR width
-  const gap = Math.round(width * 0.015);
-  const bottomPadding = Math.round(width * 0.06);
+  const bottomPadding = sidePadding;
 
   const font = getFont();
   const measurePath = font.getPath(numLabel, 0, 0, fontSize);
@@ -55,14 +59,12 @@ function generateLabeledQrSvg({ qrUrl, number, width = 400 }) {
   const textHeight = bbox.y2 - bbox.y1;
 
   const x = (width - textWidth) / 2 - bbox.x1;
-  const y = width + gap - bbox.y1;
-  const totalHeight = Math.ceil(width + gap + textHeight + bottomPadding);
+  const y = qrBottomY + gap - bbox.y1;
+  const totalHeight = Math.ceil(qrBottomY + gap + textHeight + bottomPadding);
 
   const labelPath = font.getPath(numLabel, x, y, fontSize);
   labelPath.fill = '#111';
   const labelPathSvg = labelPath.toSVG(2);
-
-  const qrScale = width / totalModules;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${totalHeight}" width="${width}" height="${totalHeight}">
   <rect width="${width}" height="${totalHeight}" fill="#ffffff"/>
