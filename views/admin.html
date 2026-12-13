@@ -34,6 +34,23 @@
     <!-- Toast / Feedback Banner -->
     <div id="globalAlert" class="alert hidden" role="status"></div>
 
+    <!-- Tag Link Success Card (shown after saving or programming a code) -->
+    <section id="tagSuccessBox" class="card tag-success-card hidden" aria-live="polite">
+      <div class="tag-success-top">
+        <div>
+          <strong class="heading-xs" id="tagSuccessTitle">Link for NFC tag / QR</strong>
+          <p class="text-xs text-muted">Write this as a URL/URI record on the NFC tag.</p>
+        </div>
+        <button type="button" id="tagSuccessCloseBtn" class="btn btn-secondary btn-xs" aria-label="Close">Dismiss</button>
+      </div>
+      <div class="tag-link-row mt-2">
+        <label for="tagSuccessUrl" class="sr-only">Link for NFC tag / QR</label>
+        <input id="tagSuccessUrl" type="text" readonly class="input mono text-xs" value="" />
+        <button type="button" id="tagSuccessCopyBtn" class="btn btn-primary btn-sm">Copy</button>
+        <button type="button" id="tagSuccessShareBtn" class="btn btn-secondary btn-sm hidden">Share</button>
+      </div>
+    </section>
+
     <!-- Stats Summary -->
     <section class="stats-grid" aria-label="Summary statistics">
       <div class="stat-card">

@@ -12,6 +12,12 @@
   const UPI_ID_REGEX = /^[a-zA-Z0-9.\-_]{2,}@[a-zA-Z]{2,}$/;
 
   const globalAlert = document.getElementById('globalAlert');
+  const tagSuccessBox = document.getElementById('tagSuccessBox');
+  const tagSuccessTitle = document.getElementById('tagSuccessTitle');
+  const tagSuccessUrl = document.getElementById('tagSuccessUrl');
+  const tagSuccessCopyBtn = document.getElementById('tagSuccessCopyBtn');
+  const tagSuccessShareBtn = document.getElementById('tagSuccessShareBtn');
+  const tagSuccessCloseBtn = document.getElementById('tagSuccessCloseBtn');
   const codesContainer = document.getElementById('codesContainer');
   const generateSubtitle = document.getElementById('generateSubtitle');
   const generateTypeBtns = document.querySelectorAll('[data-gen-type]');
@@ -213,10 +219,80 @@
     return /^upi:\/\//i.test(String(url || '').trim());
   }
 
+  function copyToClipboard(text, btn) {
+    if (!text) return;
+    const markCopied = function () {
+      if (!btn) return;
+      const prev = btn.getAttribute('data-orig-label') || btn.textContent;
+      btn.setAttribute('data-orig-label', prev);
+      btn.textContent = 'Copied';
+      setTimeout(function () {
+        btn.textContent = prev;
+      }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(markCopied).catch(function () {});
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.className = 'sr-only';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        markCopied();
+      } catch (_) {}
+      document.body.removeChild(ta);
+    }
+  }
+
+  function showTagLinkSuccess(code) {
+    if (!tagSuccessBox || !tagSuccessUrl || !code) return;
+    const tagUrl = code.qrUrl || window.location.origin + '/q/' + encodeURIComponent(code.id);
+    if (tagSuccessTitle) {
+      tagSuccessTitle.textContent = 'Link for NFC tag / QR (' + formatNumberLabel(code.number) + ')';
+    }
+    tagSuccessUrl.value = tagUrl;
+    if (tagSuccessShareBtn) {
+      tagSuccessShareBtn.classList.toggle('hidden', typeof navigator.share !== 'function');
+    }
+    tagSuccessBox.classList.remove('hidden');
+  }
+
+  if (tagSuccessCopyBtn && tagSuccessUrl) {
+    tagSuccessCopyBtn.addEventListener('click', function () {
+      copyToClipboard(tagSuccessUrl.value, tagSuccessCopyBtn);
+      showGlobalAlert('Copied', false);
+    });
+  }
+
+  if (tagSuccessShareBtn && tagSuccessUrl) {
+    tagSuccessShareBtn.addEventListener('click', function () {
+      if (typeof navigator.share !== 'function' || !tagSuccessUrl.value) return;
+      navigator
+        .share({
+          title: 'QR Tag Link',
+          url: tagSuccessUrl.value,
+        })
+        .catch(function () {});
+    });
+  }
+
+  if (tagSuccessCloseBtn && tagSuccessBox) {
+    tagSuccessCloseBtn.addEventListener('click', function () {
+      tagSuccessBox.classList.add('hidden');
+    });
+  }
+
   function renderQrActions(code) {
     const numFile = String(code.number).padStart(3, '0');
     const pngUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/qr.png';
     const svgUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/qr.svg';
+    const copyTagBtn =
+      '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-tag-link" data-id="' +
+      esc(code.id) +
+      '">Copy tag link</button>';
 
     if (code.direct && code.type === 'upi') {
       const upiPngUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/upi-qr.png';
@@ -227,6 +303,7 @@
         '<span class="text-xs font-bold">Download direct UPI QR:</span>' +
         '<a href="' + upiPngUrl + '" download="upi-qr-' + esc(numFile) + '.png" class="btn btn-secondary btn-xs">PNG</a>' +
         '<a href="' + upiSvgUrl + '" download="upi-qr-' + esc(numFile) + '.svg" class="btn btn-secondary btn-xs">SVG</a>' +
+        copyTagBtn +
         '<button type="button" class="btn btn-danger btn-xs" data-action="delete" data-id="' + esc(code.id) + '">Delete</button>' +
         '</div>' +
         '<p class="qr-tip-text">Encodes the UPI ID directly. Works in Google Pay, PhonePe &amp; camera scanners.</p>' +
@@ -239,6 +316,7 @@
       '<div class="actions-cell">' +
       '<a href="' + pngUrl + '" download="qr-' + esc(numFile) + '.png" class="btn btn-secondary btn-xs">PNG</a>' +
       '<a href="' + svgUrl + '" download="qr-' + esc(numFile) + '.svg" class="btn btn-secondary btn-xs">SVG</a>' +
+      copyTagBtn +
       '<button type="button" class="btn btn-danger btn-xs" data-action="delete" data-id="' + esc(code.id) + '">Delete</button>' +
       '</div>' +
       '<p class="qr-tip-text">Scan with the phone camera. UPI app scanners need the Direct UPI QR.</p>';
@@ -278,18 +356,14 @@
     const isUpi = code.type === 'upi';
 
     if (code.direct) {
+      const displayUpi = code.upi_id || '';
       return (
         '<div class="dest-readonly">' +
-        (code.upi_id
-          ? '<div class="upi-id-label mono text-xs">UPI ID: ' +
-            esc(code.upi_id) +
-            (code.upi_name ? ' (' + esc(code.upi_name) + ')' : '') +
-            '</div>'
-          : '') +
         '<div class="dest-truncated-row">' +
-        '<span class="dest-truncated mono text-xs" title="' + esc(code.destination) + '">' + esc(code.destination) + '</span>' +
+        '<span class="dest-truncated mono text-xs" title="' + esc(displayUpi) + '">' + esc(displayUpi) + '</span>' +
         '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-dest" data-id="' + esc(code.id) + '">Copy</button>' +
         '</div>' +
+        (code.upi_name ? '<div class="text-xs text-muted">' + esc(code.upi_name) + '</div>' : '') +
         '<p class="qr-tip-text">Printed QR holds the UPI ID. It can&#39;t be changed.</p>' +
         '</div>'
       );
@@ -338,21 +412,28 @@
       );
     }
 
+    if (isUpi) {
+      const displayUpi = code.upi_id || '';
+      return (
+        '<div class="dest-readonly">' +
+        '<div class="dest-truncated-row">' +
+        '<span class="dest-truncated mono text-xs" title="' + esc(displayUpi) + '">' + esc(displayUpi) + '</span>' +
+        '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-dest" data-id="' + esc(code.id) + '">Copy</button>' +
+        '</div>' +
+        (code.upi_name ? '<div class="text-xs text-muted">' + esc(code.upi_name) + '</div>' : '') +
+        '<div class="actions-cell">' +
+        '<button type="button" class="btn btn-warning btn-xs" data-action="unlock" data-id="' + esc(code.id) + '">Unlock to edit</button>' +
+        '</div>' +
+        '</div>'
+      );
+    }
+
     const openLinkHtml = isHttpUrl(code.destination)
       ? '<a href="' + esc(code.destination) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Open</a>'
       : '';
 
-    const upiHeaderHtml =
-      isUpi && code.upi_id
-        ? '<div class="upi-id-label mono text-xs">UPI ID: ' +
-          esc(code.upi_id) +
-          (code.upi_name ? ' (' + esc(code.upi_name) + ')' : '') +
-          '</div>'
-        : '';
-
     return (
       '<div class="dest-readonly">' +
-      upiHeaderHtml +
       '<div class="dest-truncated-row">' +
       '<span class="dest-truncated mono text-xs" title="' + esc(code.destination) + '">' + esc(code.destination) + '</span>' +
       '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-dest" data-id="' + esc(code.id) + '">Copy</button>' +
@@ -788,6 +869,7 @@
             'Saved link for ' + formatNumberLabel(data.code.number) + ' and locked.' + warnText,
             false
           );
+          showTagLinkSuccess(data.code);
         }
       } catch (err) {
         if (err.status === 409 && err.data && err.data.locked && err.data.code) {
@@ -1075,6 +1157,9 @@
         });
         updateStats();
         renderCodes();
+        if (action !== 'save-name') {
+          showTagLinkSuccess(data.code);
+        }
       }
     } catch (err) {
       showGlobalAlert(err.message, true);
@@ -1095,30 +1180,15 @@
     const numLabel = formatNumberLabel(code.number);
 
     if (action === 'copy-dest') {
-      const text = code.destination || '';
-      if (!text) return;
-      const markCopied = function () {
-        const prev = btn.textContent;
-        btn.textContent = 'Copied!';
-        setTimeout(function () {
-          btn.textContent = prev;
-        }, 1500);
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(markCopied).catch(function () {});
-      } else {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.setAttribute('readonly', '');
-        ta.className = 'sr-only';
-        document.body.appendChild(ta);
-        ta.select();
-        try {
-          document.execCommand('copy');
-          markCopied();
-        } catch (_) {}
-        document.body.removeChild(ta);
-      }
+      const text = code.type === 'upi' ? code.upi_id || '' : code.destination || '';
+      copyToClipboard(text, btn);
+      return;
+    }
+
+    if (action === 'copy-tag-link') {
+      const tagUrl = code.qrUrl || window.location.origin + '/q/' + encodeURIComponent(code.id);
+      copyToClipboard(tagUrl, btn);
+      showGlobalAlert('Copied', false);
       return;
     }
 
@@ -1229,6 +1299,9 @@
         if (manualUpiId) manualUpiId.value = '';
         if (manualUpiName) manualUpiName.value = '';
         syncManualSetUi();
+        if (updatedData && updatedData.code) {
+          showTagLinkSuccess(updatedData.code);
+        }
         showGlobalAlert('Link updated and code re-locked.', false);
       } else if (pendingModalAction.type === 'delete') {
         await apiFetch('/admin/api/codes/' + encodeURIComponent(id), {

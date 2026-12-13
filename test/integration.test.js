@@ -1067,11 +1067,19 @@ test('UPI QR type selector: blank UPI flow, direct UPI QR immutability, set-by-n
   assert.equal(androidScan.status, 200);
   assert.equal(androidScan.headers.get('cache-control'), 'no-store');
   assert.equal(androidScan.headers.get('referrer-policy'), 'no-referrer');
+  assert.match(androidScan.headers.get('content-security-policy') || '', /img-src 'self'/);
   const androidHtml = await androidScan.text();
   assert.match(androidHtml, /Pay with/);
   assert.match(androidHtml, /Tapto Cafe/);
-  assert.match(androidHtml, /tapto\.cafe@okaxis/);
-  assert.match(androidHtml, /App not opening\? Choose 'Other UPI apps'\./);
+  assert.match(androidHtml, /<p class="upi-pill">tapto\.cafe@okaxis<\/p>/);
+  assert.match(androidHtml, /backdrop-filter:blur\(24px\) saturate\(180%\)/);
+  assert.match(androidHtml, /Can't find your app\? Tap Other UPI apps\./);
+  assert.match(androidHtml, /id="moreAppsPanel"/);
+  assert.match(androidHtml, />More apps</);
+  assert.match(androidHtml, /src="\/public\/upi-logos\/google-pay\.png"[^>]*loading="lazy" width="60" height="60"/);
+  assert.match(androidHtml, /class="app-logo-fallback app-grad-navi"[^>]*>N</);
+  assert.doesNotMatch(androidHtml, /<span class="preview-chip">/);
+  assert.doesNotMatch(androidHtml, /Admin Preview/);
   assert.match(
     androidHtml,
     /intent:\/\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR#Intent;scheme=upi;package=com\.google\.android\.apps\.nbu\.paisa\.user;end/
@@ -1082,9 +1090,21 @@ test('UPI QR type selector: blank UPI flow, direct UPI QR immutability, set-by-n
   assert.match(androidHtml, /package=com\.dreamplug\.androidapp;end/);
   assert.match(androidHtml, /package=in\.amazon\.mShop\.android\.shopping;end/);
   assert.match(androidHtml, /package=com\.whatsapp;end/);
+  assert.match(androidHtml, /package=money\.super\.payments;end/);
+  assert.match(androidHtml, /package=com\.naviapp;end/);
+  assert.match(androidHtml, /package=com\.mobikwik_new;end/);
+  assert.match(androidHtml, /package=com\.freecharge\.android;end/);
+  assert.match(androidHtml, /package=indwin\.c3\.shareapp;end/);
+  assert.match(androidHtml, /package=network\.jupiter\.android;end/);
+  assert.match(androidHtml, /package=com\.fi\.money;end/);
   assert.match(androidHtml, /data-link="upi:\/\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR"/);
   assert.doesNotMatch(androidHtml, /aid=/i);
   assert.doesNotMatch(androidHtml, /Admin Dashboard/);
+
+  // Static logo asset served at both /public/upi-logos/* and /upi-logos/*
+  const logoRes = await fetch(`${baseUrl}/public/upi-logos/google-pay.png`);
+  assert.equal(logoRes.status, 200);
+  assert.match(logoRes.headers.get('content-type') || '', /image\/png/);
 
   const iosScan = await fetch(`${baseUrl}/q/${blankUpi1.id}`, {
     headers: { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15' },
@@ -1097,18 +1117,25 @@ test('UPI QR type selector: blank UPI flow, direct UPI QR immutability, set-by-n
   assert.match(iosHtml, /credpay:\/\/upi\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR/);
   assert.match(iosHtml, /data-link="upi:\/\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR"/);
 
-  // Preview picker works for admin without incrementing scan_count
+  // Preview picker works for admin with subtle Preview chip & without incrementing scan_count
   const previewRes = await fetch(`${baseUrl}/admin/codes/${blankUpi1.id}/preview-picker`, {
     headers: { Cookie: adminJar.header() },
   });
   assert.equal(previewRes.status, 200);
   const previewHtml = await previewRes.text();
   assert.match(previewHtml, /Pay with/);
+  assert.match(previewHtml, /<span class="preview-chip">Preview<\/span>/);
+  assert.doesNotMatch(previewHtml, /Admin Preview/);
   const afterPreviewList = await (
     await fetch(`${baseUrl}/admin/api/codes`, { headers: { Cookie: adminJar.header() } })
   ).json();
   const afterPreviewCode = afterPreviewList.codes.find((c) => c.id === blankUpi1.id);
   assert.equal(afterPreviewCode.scan_count, 2);
+
+  // Activation page includes the "Link for NFC tag / QR" box
+  assert.match(scanHtml, /Link for NFC tag \/ QR/);
+  assert.match(scanHtml, /id="tagLinkInput"/);
+  assert.match(scanHtml, /Write this as a URL\/URI record on the NFC tag\./);
 
   // Toggle picker OFF even while locked -> /q/:id uses invisible instant redirect
   const pickerOffRes = await fetch(`${baseUrl}/admin/api/codes/${blankUpi1.id}/picker`, {

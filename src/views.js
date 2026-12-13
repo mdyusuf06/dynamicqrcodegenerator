@@ -163,6 +163,15 @@ function renderAdminActivationPage({ code, csrfToken }) {
         <div id="savedDestinationText" class="mono text-xs break-all mt-1"></div>
       </div>
       <div id="activationWarning" class="alert alert-warning hidden" role="note"></div>
+      <div id="tagLinkBox" class="card-sub stack-sm">
+        <label for="tagLinkInput" class="text-xs font-bold">Link for NFC tag / QR</label>
+        <div class="tag-link-row">
+          <input id="tagLinkInput" type="text" readonly class="input mono text-xs" value="" />
+          <button type="button" id="copyTagLinkBtn" class="btn btn-secondary btn-sm">Copy</button>
+          <button type="button" id="shareTagLinkBtn" class="btn btn-secondary btn-sm hidden">Share</button>
+        </div>
+        <p class="text-xs text-muted">Write this as a URL/URI record on the NFC tag.</p>
+      </div>
       <div id="directUpiBox" class="card-sub stack-sm hidden">
         <div class="text-xs font-bold">Download direct UPI QR</div>
         <div class="btn-row-start">
@@ -266,18 +275,25 @@ body{display:flex;align-items:center;justify-content:center}
 </html>`;
 }
 
+function renderPickerTile(app) {
+  const iconHtml = app.logoUrl
+    ? `<img class="app-logo-img" src="${escapeHtml(app.logoUrl)}" alt="" loading="lazy" width="60" height="60" /><span class="app-logo-fallback app-grad-${escapeHtml(app.slug)} hidden" aria-hidden="true">${escapeHtml(app.short)}</span>`
+    : `<span class="app-logo-fallback app-grad-${escapeHtml(app.slug)}" aria-hidden="true">${escapeHtml(app.short)}</span>`;
+
+  return `
+      <button type="button" class="app-tile" data-link="${escapeHtml(app.url)}">
+        <span class="app-icon-wrap">${iconHtml}</span>
+        <span class="app-name">${escapeHtml(app.label)}</span>
+      </button>`;
+}
+
 function renderUpiPickerPage({ upiId, upiName, apps, nonce, isPreview = false }) {
   const safeNonce = escapeHtml(nonce);
   const titleText = upiName ? `Pay ${upiName}` : 'Pay with';
-  const buttonsHtml = apps
-    .map(
-      (app) => `
-      <button type="button" class="app-btn${app.id === 'other' ? ' app-btn-other' : ''}" data-link="${escapeHtml(app.url)}">
-        <span class="app-badge app-badge-${escapeHtml(app.id)}" aria-hidden="true">${escapeHtml(app.short)}</span>
-        <span class="app-label">${escapeHtml(app.label)}</span>
-      </button>`
-    )
-    .join('');
+  const primaryApps = apps.slice(0, 9);
+  const extraApps = apps.slice(9);
+  const primaryHtml = primaryApps.map(renderPickerTile).join('');
+  const extraHtml = extraApps.map(renderPickerTile).join('');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -287,46 +303,91 @@ function renderUpiPickerPage({ upiId, upiName, apps, nonce, isPreview = false })
 <meta name="referrer" content="no-referrer">
 <title>${escapeHtml(titleText)}</title>
 <style nonce="${safeNonce}">
-:root{color-scheme:light dark;--bg:#f8fafc;--card:#ffffff;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;--btn-bg:#ffffff;--btn-hover:#f1f5f9;--pill:#eff6ff;--pill-text:#1d4ed8}
-@media(prefers-color-scheme:dark){:root{--bg:#0b1120;--card:#111827;--text:#f8fafc;--muted:#94a3b8;--border:#1e293b;--btn-bg:#1e293b;--btn-hover:#334155;--pill:#172554;--pill-text:#93c5fd}}
+:root{color-scheme:light dark;--bg1:#f5f5f7;--bg2:#e8ecf4;--text:#1d1d1f;--muted:#6e6e73;--card:rgba(255,255,255,.55);--card-border:rgba(255,255,255,.7);--shadow:0 20px 60px rgba(0,0,0,.08);--pill-bg:rgba(255,255,255,.7);--pill-border:rgba(0,0,0,.06);--tile-bg:rgba(255,255,255,.6);--tile-border:rgba(255,255,255,.85);--tile-outline:rgba(0,0,0,.05);--more-bg:rgba(255,255,255,.5);--orb1:rgba(125,211,252,.45);--orb2:rgba(196,181,253,.45);--chip-bg:rgba(15,23,42,.08);--chip-text:#475569}
+@media(prefers-color-scheme:dark){:root{--bg1:#0b0d14;--bg2:#151926;--text:#f5f5f7;--muted:#a1a1aa;--card:rgba(28,30,42,.62);--card-border:rgba(255,255,255,.14);--shadow:0 20px 60px rgba(0,0,0,.45);--pill-bg:rgba(255,255,255,.08);--pill-border:rgba(255,255,255,.1);--tile-bg:rgba(255,255,255,.08);--tile-border:rgba(255,255,255,.14);--tile-outline:rgba(255,255,255,.08);--more-bg:rgba(255,255,255,.1);--orb1:rgba(56,189,248,.22);--orb2:rgba(167,139,250,.22);--chip-bg:rgba(255,255,255,.12);--chip-text:#d4d4d8}}
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;min-height:100%;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
-body{display:flex;align-items:center;justify-content:center;padding:16px}
-.picker-shell{width:100%;max-width:440px;background:var(--card);border:1px solid var(--border);border-radius:20px;padding:22px 18px;box-shadow:0 12px 32px rgba(15,23,42,.08)}
-.picker-header{text-align:center;margin-bottom:18px}
-.picker-title{margin:0 0 8px;font-size:1.35rem;font-weight:700;letter-spacing:-.02em}
-.payee-name{margin:0 0 4px;font-size:1.05rem;font-weight:600;color:var(--text)}
-.upi-chip{display:inline-block;margin:2px 0 0;padding:5px 12px;border-radius:999px;background:var(--pill);color:var(--pill-text);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.86rem;font-weight:600;word-break:break-all}
-.preview-note{margin:0 0 12px;padding:8px 10px;border-radius:10px;background:var(--pill);color:var(--pill-text);font-size:.78rem;text-align:center;font-weight:600}
-.apps-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.app-btn{appearance:none;width:100%;min-height:68px;padding:12px;border:1px solid var(--border);border-radius:14px;background:var(--btn-bg);color:var(--text);display:flex;align-items:center;gap:11px;font:inherit;font-size:.96rem;font-weight:600;text-align:left;cursor:pointer;transition:transform .08s ease,background .15s ease,border-color .15s ease}
-.app-btn:active{transform:scale(.98);background:var(--btn-hover)}
-.app-badge{width:38px;height:38px;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;font-size:.95rem;font-weight:800;color:#fff;flex-shrink:0}
-.app-badge-gpay{background:#1a73e8}
-.app-badge-phonepe{background:#5f259f}
-.app-badge-paytm{background:#00baf2}
-.app-badge-bhim{background:#00796b}
-.app-badge-cred{background:#1f2937}
-.app-badge-amazonpay{background:#ea580c}
-.app-badge-whatsapp{background:#16a34a}
-.app-badge-other{background:#475569}
-.app-label{line-height:1.2}
-.picker-note{margin:16px 0 0;text-align:center;font-size:.8rem;color:var(--muted)}
-@media(max-width:340px){.apps-grid{grid-template-columns:1fr}}
+html,body{margin:0;padding:0;min-height:100%;font-family:-apple-system,"SF Pro Display",Inter,system-ui,sans-serif;color:var(--text);background:linear-gradient(155deg,var(--bg1) 0%,var(--bg2) 100%);-webkit-tap-highlight-color:transparent;overflow-x:hidden}
+body{position:relative;display:flex;align-items:center;justify-content:center;padding:20px 14px}
+.bg-orb{position:fixed;border-radius:999px;filter:blur(72px);pointer-events:none;z-index:0}
+.bg-orb-tl{width:280px;height:280px;top:-80px;left:-80px;background:var(--orb1)}
+.bg-orb-br{width:300px;height:300px;bottom:-90px;right:-90px;background:var(--orb2)}
+.picker-card{position:relative;z-index:1;width:100%;max-width:420px;padding:26px 18px 22px;border-radius:28px;background:var(--card);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);border:1px solid var(--card-border);box-shadow:var(--shadow)}
+.preview-chip{position:absolute;top:14px;right:16px;padding:3px 9px;border-radius:999px;background:var(--chip-bg);color:var(--chip-text);font-size:11px;font-weight:600;letter-spacing:.02em}
+.picker-header{text-align:center;margin:0 0 20px;padding:0 8px}
+.picker-title{margin:0 0 6px;font-size:22px;line-height:1.2;font-weight:600;letter-spacing:-.02em}
+.payee-name{margin:0 0 8px;font-size:15px;font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.upi-pill{display:inline-block;max-width:100%;padding:5px 12px;border-radius:999px;background:var(--pill-bg);border:1px solid var(--pill-border);color:var(--muted);font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.apps-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.apps-grid-more{margin-top:10px}
+.apps-grid-more.hidden,.hidden{display:none}
+.app-tile{appearance:none;width:100%;min-height:88px;padding:10px 6px 9px;border-radius:20px;background:var(--tile-bg);border:1px solid var(--tile-border);box-shadow:0 1px 2px var(--tile-outline);color:var(--text);font:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;cursor:pointer;transition:transform .14s cubic-bezier(.22,1,.36,1),background .15s ease}
+.app-tile:active{transform:scale(.96)}
+.app-icon-wrap{width:60px;height:60px;flex-shrink:0;display:flex;align-items:center;justify-content:center;border-radius:16px;overflow:hidden}
+.app-logo-img{display:block;width:60px;height:60px;border-radius:16px;object-fit:contain;background:#fff}
+.app-logo-fallback{width:60px;height:60px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:#fff;box-shadow:inset 0 1px 1px rgba(255,255,255,.35)}
+.app-grad-google-pay{background:linear-gradient(135deg,#4285f4,#34a853)}
+.app-grad-phonepe{background:linear-gradient(135deg,#6739b7,#9c4dcc)}
+.app-grad-paytm{background:linear-gradient(135deg,#00baf2,#002970)}
+.app-grad-bhim{background:linear-gradient(135deg,#ff7722,#138808)}
+.app-grad-cred{background:linear-gradient(135deg,#27272a,#09090b)}
+.app-grad-amazon-pay{background:linear-gradient(135deg,#f59e0b,#d97706)}
+.app-grad-whatsapp{background:linear-gradient(135deg,#25d366,#128c7e)}
+.app-grad-super-money{background:linear-gradient(135deg,#6366f1,#4338ca)}
+.app-grad-navi{background:linear-gradient(135deg,#7c3aed,#4f46e5)}
+.app-grad-mobikwik{background:linear-gradient(135deg,#0284c7,#0369a1)}
+.app-grad-freecharge{background:linear-gradient(135deg,#fb923c,#ea580c)}
+.app-grad-slice{background:linear-gradient(135deg,#a855f7,#7e22ce)}
+.app-grad-jupiter{background:linear-gradient(135deg,#f97316,#e11d48)}
+.app-grad-fi-money{background:linear-gradient(135deg,#10b981,#047857)}
+.app-grad-other{background:linear-gradient(135deg,#64748b,#334155)}
+.app-name{font-size:12px;line-height:1.2;font-weight:500;text-align:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.more-apps-btn{appearance:none;width:100%;margin-top:12px;padding:10px 14px;border-radius:14px;background:var(--more-bg);border:1px solid var(--tile-border);color:var(--text);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:transform .12s ease}
+.more-apps-btn:active{transform:scale(.98)}
+.picker-note{margin:14px 0 0;text-align:center;font-size:12px;color:var(--muted)}
 </style>
-<script nonce="${safeNonce}">document.addEventListener("click",function(e){var b=e.target.closest("[data-link]");if(b){location.href=b.getAttribute("data-link");}});</script>
+<script nonce="${safeNonce}">
+document.addEventListener("click",function(e){
+  var b=e.target.closest("[data-link]");
+  if(b){location.href=b.getAttribute("data-link");return;}
+  var m=e.target.closest("#moreAppsBtn");
+  if(m){
+    var panel=document.getElementById("moreAppsPanel");
+    if(!panel)return;
+    var open=panel.classList.toggle("hidden");
+    m.setAttribute("aria-expanded",String(!open));
+    m.textContent=open?"More apps":"Less apps";
+  }
+});
+document.addEventListener("error",function(e){
+  var img=e.target;
+  if(img&&img.classList&&img.classList.contains("app-logo-img")){
+    img.classList.add("hidden");
+    var fb=img.nextElementSibling;
+    if(fb)fb.classList.remove("hidden");
+  }
+},true);
+</script>
 </head>
 <body>
-<main class="picker-shell">
-  ${isPreview ? '<p class="preview-note">Admin Preview — tap a button on mobile to launch an app</p>' : ''}
+<span class="bg-orb bg-orb-tl" aria-hidden="true"></span>
+<span class="bg-orb bg-orb-br" aria-hidden="true"></span>
+<main class="picker-card">
+  ${isPreview ? '<span class="preview-chip">Preview</span>' : ''}
   <header class="picker-header">
     <h1 class="picker-title">Pay with</h1>
     ${upiName ? `<p class="payee-name">${escapeHtml(upiName)}</p>` : ''}
-    <p class="upi-chip">${escapeHtml(upiId)}</p>
+    <p class="upi-pill">${escapeHtml(upiId)}</p>
   </header>
-  <div class="apps-grid">${buttonsHtml}
+  <div class="apps-grid">${primaryHtml}
   </div>
-  <p class="picker-note">App not opening? Choose 'Other UPI apps'.</p>
+  ${
+    extraApps.length > 0
+      ? `<div id="moreAppsPanel" class="apps-grid apps-grid-more hidden">${extraHtml}
+  </div>
+  <button type="button" id="moreAppsBtn" class="more-apps-btn" aria-expanded="false">More apps</button>`
+      : ''
+  }
+  <p class="picker-note">Can't find your app? Tap Other UPI apps.</p>
 </main>
 </body>
 </html>`;

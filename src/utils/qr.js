@@ -1,4 +1,6 @@
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 const ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
 const ID_LENGTH = 8;
@@ -216,15 +218,36 @@ function detectMobileOs(userAgent) {
   return 'other';
 }
 
+const UPI_LOGOS_DIR = path.join(__dirname, '../../public/upi-logos');
+
+function resolveUpiLogoUrl(slug) {
+  for (const ext of ['.png', '.svg']) {
+    const filename = `${slug}${ext}`;
+    try {
+      if (fs.existsSync(path.join(UPI_LOGOS_DIR, filename))) {
+        return `/public/upi-logos/${filename}`;
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
 const UPI_PICKER_APP_DEFS = [
-  { id: 'gpay', label: 'Google Pay', short: 'G', androidPkg: 'com.google.android.apps.nbu.paisa.user', iosPrefix: 'gpay://upi/pay?' },
-  { id: 'phonepe', label: 'PhonePe', short: 'P', androidPkg: 'com.phonepe.app', iosPrefix: 'phonepe://pay?' },
-  { id: 'paytm', label: 'Paytm', short: 'Pt', androidPkg: 'net.one97.paytm', iosPrefix: 'paytmmp://pay?' },
-  { id: 'bhim', label: 'BHIM', short: 'B', androidPkg: 'in.org.npci.upiapp', iosPrefix: null },
-  { id: 'cred', label: 'CRED', short: 'C', androidPkg: 'com.dreamplug.androidapp', iosPrefix: 'credpay://upi/pay?' },
-  { id: 'amazonpay', label: 'Amazon Pay', short: 'A', androidPkg: 'in.amazon.mShop.android.shopping', iosPrefix: null },
-  { id: 'whatsapp', label: 'WhatsApp', short: 'W', androidPkg: 'com.whatsapp', iosPrefix: null },
-  { id: 'other', label: 'Other UPI apps', short: '+', androidPkg: null, iosPrefix: null },
+  { id: 'gpay', slug: 'google-pay', label: 'Google Pay', short: 'G', androidPkg: 'com.google.android.apps.nbu.paisa.user', iosPrefix: 'gpay://upi/pay?' },
+  { id: 'phonepe', slug: 'phonepe', label: 'PhonePe', short: 'P', androidPkg: 'com.phonepe.app', iosPrefix: 'phonepe://pay?' },
+  { id: 'paytm', slug: 'paytm', label: 'Paytm', short: 'Pt', androidPkg: 'net.one97.paytm', iosPrefix: 'paytmmp://pay?' },
+  { id: 'bhim', slug: 'bhim', label: 'BHIM', short: 'B', androidPkg: 'in.org.npci.upiapp', iosPrefix: null },
+  { id: 'cred', slug: 'cred', label: 'CRED', short: 'C', androidPkg: 'com.dreamplug.androidapp', iosPrefix: 'credpay://upi/pay?' },
+  { id: 'amazonpay', slug: 'amazon-pay', label: 'Amazon Pay', short: 'A', androidPkg: 'in.amazon.mShop.android.shopping', iosPrefix: null },
+  { id: 'whatsapp', slug: 'whatsapp', label: 'WhatsApp', short: 'W', androidPkg: 'com.whatsapp', iosPrefix: null },
+  { id: 'supermoney', slug: 'super-money', label: 'super.money', short: 'S', androidPkg: 'money.super.payments', iosPrefix: null },
+  { id: 'navi', slug: 'navi', label: 'Navi', short: 'N', androidPkg: 'com.naviapp', iosPrefix: null },
+  { id: 'mobikwik', slug: 'mobikwik', label: 'MobiKwik', short: 'M', androidPkg: 'com.mobikwik_new', iosPrefix: null },
+  { id: 'freecharge', slug: 'freecharge', label: 'Freecharge', short: 'F', androidPkg: 'com.freecharge.android', iosPrefix: null },
+  { id: 'slice', slug: 'slice', label: 'slice', short: 'S', androidPkg: 'indwin.c3.shareapp', iosPrefix: null },
+  { id: 'jupiter', slug: 'jupiter', label: 'Jupiter', short: 'J', androidPkg: 'network.jupiter.android', iosPrefix: null },
+  { id: 'fimoney', slug: 'fi-money', label: 'Fi', short: 'F', androidPkg: 'com.fi.money', iosPrefix: null },
+  { id: 'other', slug: 'other', label: 'Other UPI apps', short: 'U', androidPkg: null, iosPrefix: null },
 ];
 
 /**
@@ -244,8 +267,10 @@ function buildUpiPickerApps({ upiId, upiName = '', userAgent = '' }) {
     }
     return {
       id: app.id,
+      slug: app.slug,
       label: app.label,
       short: app.short,
+      logoUrl: resolveUpiLogoUrl(app.slug),
       url,
     };
   });

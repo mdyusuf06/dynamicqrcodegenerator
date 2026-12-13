@@ -783,6 +783,30 @@ a:hover {
   cursor: pointer;
 }
 
+.tag-success-card {
+  border-color: var(--success);
+  background: var(--surface);
+}
+
+.tag-success-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.tag-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.tag-link-row .input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
 /* Table View */
 .table-wrap {
   background: var(--surface);

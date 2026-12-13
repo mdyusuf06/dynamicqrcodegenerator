@@ -106,6 +106,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
 
   // Serve static assets from public/ using an absolute path (views/ remains protected)
   app.use(express.static(path.join(__dirname, '../public')));
+  app.use('/public/upi-logos', express.static(path.join(__dirname, '../public/upi-logos')));
 
   const { loginLimiter, passwordActionLimiter } = createRateLimiters(rateLimitOptions);
 
@@ -221,15 +222,15 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
 
         const nonce = crypto.randomBytes(16).toString('base64');
         res.setHeader('Referrer-Policy', 'no-referrer');
-        res.setHeader(
-          'Content-Security-Policy',
-          `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'`
-        );
 
-        // UPI codes with picker enabled -> mobile-first UPI app picker page (never for direct UPI QRs)
+        // UPI codes with picker enabled -> Apple-style glassmorphic UPI app picker page (never for direct UPI QRs)
         if (code.type === 'upi' && !code.direct && code.picker !== false) {
           const { upiId, upiName } = extractUpiDetails(code);
           if (upiId) {
+            res.setHeader(
+              'Content-Security-Policy',
+              `default-src 'none'; img-src 'self'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'`
+            );
             const apps = buildUpiPickerApps({
               upiId,
               upiName: upiName || '',
@@ -248,6 +249,10 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         }
 
         // Non-http(s) deep links (or picker=false): minimal blank page with immediate <head> location.replace + 2s hidden fallback
+        res.setHeader(
+          'Content-Security-Policy',
+          `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'`
+        );
         return res.status(200).send(
           renderAppRedirectPage({
             destination: destCheck.value,
@@ -851,7 +856,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       res.setHeader('Referrer-Policy', 'no-referrer');
       res.setHeader(
         'Content-Security-Policy',
-        `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'`
+        `default-src 'none'; img-src 'self'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'`
       );
 
       return res.status(200).send(
@@ -1007,7 +1012,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       res.setHeader('Referrer-Policy', 'no-referrer');
       res.setHeader(
         'Content-Security-Policy',
-        `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'`
+        `default-src 'none'; img-src 'self'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'`
       );
 
       return res.status(200).send(

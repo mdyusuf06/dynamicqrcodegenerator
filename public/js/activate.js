@@ -17,8 +17,58 @@
     const directUpiBox = document.getElementById('directUpiBox');
     const directUpiPngLink = document.getElementById('directUpiPngLink');
     const directUpiSvgLink = document.getElementById('directUpiSvgLink');
+    const tagLinkInput = document.getElementById('tagLinkInput');
+    const copyTagLinkBtn = document.getElementById('copyTagLinkBtn');
+    const shareTagLinkBtn = document.getElementById('shareTagLinkBtn');
 
     if (!card || !form || (!destinationInput && !upiIdInput)) return;
+
+    function copyText(text, btn) {
+      if (!text) return;
+      const mark = function () {
+        if (!btn) return;
+        const prev = btn.textContent;
+        btn.textContent = 'Copied';
+        setTimeout(function () {
+          btn.textContent = prev;
+        }, 1600);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(mark).catch(function () {});
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.className = 'sr-only';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          mark();
+        } catch (_) {}
+        document.body.removeChild(ta);
+      }
+    }
+
+    if (copyTagLinkBtn && tagLinkInput) {
+      copyTagLinkBtn.addEventListener('click', function () {
+        copyText(tagLinkInput.value, copyTagLinkBtn);
+      });
+    }
+
+    if (shareTagLinkBtn && tagLinkInput && typeof navigator.share === 'function') {
+      shareTagLinkBtn.classList.remove('hidden');
+      shareTagLinkBtn.addEventListener('click', function () {
+        const url = tagLinkInput.value;
+        if (!url) return;
+        navigator
+          .share({
+            title: 'QR Code #' + (codeNumber || ''),
+            url: url,
+          })
+          .catch(function () {});
+      });
+    }
 
     const codeId = card.getAttribute('data-code-id');
     const codeNumber = (card.getAttribute('data-code-number') || '').replace(/^#/, '');
@@ -83,8 +133,13 @@
 
         form.classList.add('hidden');
         donePanel.classList.remove('hidden');
-        savedDestText.textContent = data.code.destination;
+        savedDestText.textContent =
+          data.code.type === 'upi' && data.code.upi_id ? data.code.upi_id : data.code.destination;
         testRedirectLink.setAttribute('href', '/q/' + encodeURIComponent(codeId));
+        if (tagLinkInput) {
+          tagLinkInput.value =
+            data.code.qrUrl || window.location.origin + '/q/' + encodeURIComponent(codeId);
+        }
 
         if (activationWarning && Array.isArray(data.warnings) && data.warnings.length > 0) {
           activationWarning.textContent = data.warnings.join(' ');
