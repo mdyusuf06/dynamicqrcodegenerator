@@ -1,7 +1,7 @@
 const { generateShortId, isValidCodeId, parseCodeNumber } = require('../utils/qr');
 
 const CODE_COLUMNS =
-  'id, number, name, type, direct, upi_id, upi_name, destination, locked, scan_count, created_at, updated_at';
+  'id, number, name, type, direct, upi_id, upi_name, picker, destination, locked, scan_count, created_at, updated_at';
 
 /**
  * Data access layer for public.codes using @supabase/supabase-js.
@@ -91,6 +91,12 @@ function createCodesRepo(supabaseOrProvider) {
     const direct = Boolean(opts.direct && type === 'upi');
     const upiId = opts.upiId || null;
     const upiName = opts.upiName || null;
+    const picker =
+      type === 'upi' && !direct
+        ? opts.picker !== undefined
+          ? Boolean(opts.picker)
+          : true
+        : true;
     const destination = opts.destination || null;
     const locked = Boolean(opts.locked);
 
@@ -107,6 +113,7 @@ function createCodesRepo(supabaseOrProvider) {
         direct,
         upi_id: upiId,
         upi_name: upiName,
+        picker,
         destination,
         locked,
         scan_count: 0,
@@ -145,6 +152,23 @@ function createCodesRepo(supabaseOrProvider) {
 
     if (error) {
       throw new Error('Failed to update QR code name.');
+    }
+    return data || null;
+  }
+
+  async function updateCodePicker(id, picker) {
+    const db = requireDb();
+    const { data, error } = await db
+      .from('codes')
+      .update({ picker: Boolean(picker) })
+      .eq('id', id)
+      .eq('type', 'upi')
+      .eq('direct', false)
+      .select(CODE_COLUMNS)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error('Failed to update QR picker setting.');
     }
     return data || null;
   }
@@ -295,6 +319,7 @@ function createCodesRepo(supabaseOrProvider) {
     findCodeByIdentifier,
     createBlankCodes,
     updateCodeName,
+    updateCodePicker,
     setInitialDestination,
     unlockCode,
     relockCode,

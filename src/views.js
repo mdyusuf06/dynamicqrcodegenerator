@@ -266,10 +266,77 @@ body{display:flex;align-items:center;justify-content:center}
 </html>`;
 }
 
+function renderUpiPickerPage({ upiId, upiName, apps, nonce, isPreview = false }) {
+  const safeNonce = escapeHtml(nonce);
+  const titleText = upiName ? `Pay ${upiName}` : 'Pay with';
+  const buttonsHtml = apps
+    .map(
+      (app) => `
+      <button type="button" class="app-btn${app.id === 'other' ? ' app-btn-other' : ''}" data-link="${escapeHtml(app.url)}">
+        <span class="app-badge app-badge-${escapeHtml(app.id)}" aria-hidden="true">${escapeHtml(app.short)}</span>
+        <span class="app-label">${escapeHtml(app.label)}</span>
+      </button>`
+    )
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>${escapeHtml(titleText)}</title>
+<style nonce="${safeNonce}">
+:root{color-scheme:light dark;--bg:#f8fafc;--card:#ffffff;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;--btn-bg:#ffffff;--btn-hover:#f1f5f9;--pill:#eff6ff;--pill-text:#1d4ed8}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1120;--card:#111827;--text:#f8fafc;--muted:#94a3b8;--border:#1e293b;--btn-bg:#1e293b;--btn-hover:#334155;--pill:#172554;--pill-text:#93c5fd}}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;min-height:100%;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+body{display:flex;align-items:center;justify-content:center;padding:16px}
+.picker-shell{width:100%;max-width:440px;background:var(--card);border:1px solid var(--border);border-radius:20px;padding:22px 18px;box-shadow:0 12px 32px rgba(15,23,42,.08)}
+.picker-header{text-align:center;margin-bottom:18px}
+.picker-title{margin:0 0 8px;font-size:1.35rem;font-weight:700;letter-spacing:-.02em}
+.payee-name{margin:0 0 4px;font-size:1.05rem;font-weight:600;color:var(--text)}
+.upi-chip{display:inline-block;margin:2px 0 0;padding:5px 12px;border-radius:999px;background:var(--pill);color:var(--pill-text);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.86rem;font-weight:600;word-break:break-all}
+.preview-note{margin:0 0 12px;padding:8px 10px;border-radius:10px;background:var(--pill);color:var(--pill-text);font-size:.78rem;text-align:center;font-weight:600}
+.apps-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.app-btn{appearance:none;width:100%;min-height:68px;padding:12px;border:1px solid var(--border);border-radius:14px;background:var(--btn-bg);color:var(--text);display:flex;align-items:center;gap:11px;font:inherit;font-size:.96rem;font-weight:600;text-align:left;cursor:pointer;transition:transform .08s ease,background .15s ease,border-color .15s ease}
+.app-btn:active{transform:scale(.98);background:var(--btn-hover)}
+.app-badge{width:38px;height:38px;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;font-size:.95rem;font-weight:800;color:#fff;flex-shrink:0}
+.app-badge-gpay{background:#1a73e8}
+.app-badge-phonepe{background:#5f259f}
+.app-badge-paytm{background:#00baf2}
+.app-badge-bhim{background:#00796b}
+.app-badge-cred{background:#1f2937}
+.app-badge-amazonpay{background:#ea580c}
+.app-badge-whatsapp{background:#16a34a}
+.app-badge-other{background:#475569}
+.app-label{line-height:1.2}
+.picker-note{margin:16px 0 0;text-align:center;font-size:.8rem;color:var(--muted)}
+@media(max-width:340px){.apps-grid{grid-template-columns:1fr}}
+</style>
+<script nonce="${safeNonce}">document.addEventListener("click",function(e){var b=e.target.closest("[data-link]");if(b){location.href=b.getAttribute("data-link");}});</script>
+</head>
+<body>
+<main class="picker-shell">
+  ${isPreview ? '<p class="preview-note">Admin Preview — tap a button on mobile to launch an app</p>' : ''}
+  <header class="picker-header">
+    <h1 class="picker-title">Pay with</h1>
+    ${upiName ? `<p class="payee-name">${escapeHtml(upiName)}</p>` : ''}
+    <p class="upi-chip">${escapeHtml(upiId)}</p>
+  </header>
+  <div class="apps-grid">${buttonsHtml}
+  </div>
+  <p class="picker-note">App not opening? Choose 'Other UPI apps'.</p>
+</main>
+</body>
+</html>`;
+}
+
 module.exports = {
   renderNeutralMessagePage,
   renderLoginPage,
   renderAdminActivationPage,
   renderPrintableSheet,
   renderAppRedirectPage,
+  renderUpiPickerPage,
 };

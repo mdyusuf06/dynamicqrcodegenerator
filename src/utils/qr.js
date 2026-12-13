@@ -162,10 +162,93 @@ function isValidUpiId(rawId) {
  * Strips any aid= query parameter from a UPI URI cleanly.
  */
 function stripUpiAid(rawUrl) {
-  let cleaned = String(rawUrl || '').trim();
-  cleaned = cleaned.replace(/([?&])aid=[^&]*&?/gi, (m, sep) => (sep === '?' ? '?' : ''));
-  cleaned = cleaned.replace(/[?&]+$/, '').replace(/\?&/, '?');
-  return cleaned;
+  const cleaned = String(rawUrl || '').trim();
+  const qIdx = cleaned.indexOf('?');
+  if (qIdx === -1) return cleaned;
+  const base = cleaned.slice(0, qIdx);
+  const query = cleaned
+    .slice(qIdx + 1)
+    .split('&')
+    .filter((part) => part && !/^aid=/i.test(part))
+    .join('&');
+  return query ? `${base}?${query}` : base;
+}
+
+/**
+ * Extracts upiId and upiName from a code record or upi:// destination URI (without aid=).
+ */
+function extractUpiDetails(code) {
+  let upiId = code && typeof code.upi_id === 'string' ? code.upi_id.trim() : '';
+  let upiName = code && typeof code.upi_name === 'string' ? code.upi_name.trim() : '';
+
+  if (!upiId && code && typeof code.destination === 'string' && /^upi:\/\//i.test(code.destination)) {
+    const qIdx = code.destination.indexOf('?');
+    if (qIdx !== -1) {
+      const sp = new URLSearchParams(code.destination.slice(qIdx + 1));
+      upiId = (sp.get('pa') || '').trim();
+      if (!upiName) {
+        upiName = (sp.get('pn') || '').trim();
+      }
+    }
+  }
+
+  return { upiId, upiName: upiName || null };
+}
+
+/**
+ * Builds encoded query parameters (pa, optional pn, cu=INR) for UPI payment links. Never includes aid=.
+ */
+function buildUpiPickerQuery({ upiId, upiName = '' }) {
+  const cleanId = typeof upiId === 'string' ? upiId.trim() : '';
+  const cleanName = typeof upiName === 'string' ? upiName.trim() : '';
+  const params = [`pa=${encodeURIComponent(cleanId)}`];
+  if (cleanName) {
+    params.push(`pn=${encodeURIComponent(cleanName)}`);
+  }
+  params.push('cu=INR');
+  return params.join('&');
+}
+
+function detectMobileOs(userAgent) {
+  const ua = String(userAgent || '');
+  if (/android/i.test(ua)) return 'android';
+  if (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && /Mobile/i.test(ua))) return 'ios';
+  return 'other';
+}
+
+const UPI_PICKER_APP_DEFS = [
+  { id: 'gpay', label: 'Google Pay', short: 'G', androidPkg: 'com.google.android.apps.nbu.paisa.user', iosPrefix: 'gpay://upi/pay?' },
+  { id: 'phonepe', label: 'PhonePe', short: 'P', androidPkg: 'com.phonepe.app', iosPrefix: 'phonepe://pay?' },
+  { id: 'paytm', label: 'Paytm', short: 'Pt', androidPkg: 'net.one97.paytm', iosPrefix: 'paytmmp://pay?' },
+  { id: 'bhim', label: 'BHIM', short: 'B', androidPkg: 'in.org.npci.upiapp', iosPrefix: null },
+  { id: 'cred', label: 'CRED', short: 'C', androidPkg: 'com.dreamplug.androidapp', iosPrefix: 'credpay://upi/pay?' },
+  { id: 'amazonpay', label: 'Amazon Pay', short: 'A', androidPkg: 'in.amazon.mShop.android.shopping', iosPrefix: null },
+  { id: 'whatsapp', label: 'WhatsApp', short: 'W', androidPkg: 'com.whatsapp', iosPrefix: null },
+  { id: 'other', label: 'Other UPI apps', short: '+', androidPkg: null, iosPrefix: null },
+];
+
+/**
+ * Builds platform-specific UPI app payment links from saved upi_id, upi_name, and cu=INR.
+ */
+function buildUpiPickerApps({ upiId, upiName = '', userAgent = '' }) {
+  const params = buildUpiPickerQuery({ upiId, upiName });
+  const genericUrl = `upi://pay?${params}`;
+  const os = detectMobileOs(userAgent);
+
+  return UPI_PICKER_APP_DEFS.map((app) => {
+    let url = genericUrl;
+    if (os === 'android' && app.androidPkg) {
+      url = `intent://pay?${params}#Intent;scheme=upi;package=${app.androidPkg};end`;
+    } else if (os === 'ios' && app.iosPrefix) {
+      url = `${app.iosPrefix}${params}`;
+    }
+    return {
+      id: app.id,
+      label: app.label,
+      short: app.short,
+      url,
+    };
+  });
 }
 
 /**
@@ -263,6 +346,10 @@ module.exports = {
   isValidUpiId,
   stripUpiAid,
   buildUpiLink,
+  extractUpiDetails,
+  buildUpiPickerQuery,
+  detectMobileOs,
+  buildUpiPickerApps,
   normalizeBaseUrl,
   buildQrUrl,
   sanitizeNextPath,

@@ -20,6 +20,8 @@
   const generateName = document.getElementById('generateName');
   const generateBtn = document.getElementById('generateBtn');
   const generateUpiExtra = document.getElementById('generateUpiExtra');
+  const generatePickerWrap = document.getElementById('generatePickerWrap');
+  const generateUpiPicker = document.getElementById('generateUpiPicker');
   const generateDirectUpi = document.getElementById('generateDirectUpi');
   const generateDirectFields = document.getElementById('generateDirectFields');
   const generateUpiId = document.getElementById('generateUpiId');
@@ -240,6 +242,19 @@
       '<button type="button" class="btn btn-danger btn-xs" data-action="delete" data-id="' + esc(code.id) + '">Delete</button>' +
       '</div>' +
       '<p class="qr-tip-text">Scan with the phone camera. UPI app scanners need the Direct UPI QR.</p>';
+
+    if (code.type === 'upi') {
+      const pickerChecked = code.picker !== false ? ' checked' : '';
+      const previewUrl = '/admin/codes/' + encodeURIComponent(code.id) + '/preview-picker';
+      html +=
+        '<div class="picker-controls-row">' +
+        '<label class="picker-toggle-label">' +
+        '<input type="checkbox" class="picker-toggle-input" data-id="' + esc(code.id) + '"' + pickerChecked + ' />' +
+        '<span>Show UPI app picker</span>' +
+        '</label>' +
+        '<a href="' + previewUrl + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Preview picker</a>' +
+        '</div>';
+    }
 
     if (code.type === 'upi' && code.upi_id) {
       const upiPngUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/upi-qr.png';
@@ -552,6 +567,9 @@
     if (generateUpiExtra) {
       generateUpiExtra.classList.toggle('hidden', !isUpi);
     }
+    if (generatePickerWrap) {
+      generatePickerWrap.classList.toggle('hidden', !isUpi || isDirect);
+    }
     if (generateDirectFields) {
       generateDirectFields.classList.toggle('hidden', !isDirect);
     }
@@ -670,6 +688,9 @@
         type: currentGenerateType,
         direct: isDirect,
       };
+      if (isUpi && !isDirect && generateUpiPicker) {
+        payload.picker = Boolean(generateUpiPicker.checked);
+      }
       if (isDirect) {
         payload.upiId = upiId;
         payload.upiName = upiName;
@@ -915,6 +936,38 @@
         }
       });
       renderCodes();
+      return;
+    }
+
+    const pickerToggle = e.target.closest('.picker-toggle-input');
+    if (pickerToggle) {
+      const id = pickerToggle.getAttribute('data-id');
+      const nextPicker = Boolean(pickerToggle.checked);
+      pickerToggle.disabled = true;
+      apiFetch('/admin/api/codes/' + encodeURIComponent(id) + '/picker', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ picker: nextPicker }),
+      })
+        .then(function (data) {
+          if (data && data.code) {
+            allCodes = allCodes.map(function (c) {
+              return c.id === id ? data.code : c;
+            });
+            renderCodes();
+          }
+          showGlobalAlert(
+            nextPicker
+              ? 'UPI app picker enabled.'
+              : 'UPI app picker disabled (instant redirect).',
+            false
+          );
+        })
+        .catch(function (err) {
+          pickerToggle.checked = !nextPicker;
+          pickerToggle.disabled = false;
+          showGlobalAlert(err.message || 'Unable to update picker setting.', true);
+        });
       return;
     }
 

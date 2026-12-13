@@ -118,6 +118,7 @@ function createMockSupabase() {
             name: item.name ?? null,
             upi_id: item.upi_id ?? null,
             upi_name: item.upi_name ?? null,
+            picker: item.picker !== undefined ? Boolean(item.picker) : true,
             type: item.type || 'normal',
             direct: Boolean(item.direct),
             destination: item.destination ?? null,
@@ -1057,7 +1058,73 @@ test('UPI QR type selector: blank UPI flow, direct UPI QR immutability, set-by-n
   assert.equal(savedUpiBody.code.destination, 'upi://pay?pa=tapto.cafe@okaxis&pn=Tapto%20Cafe&cu=INR');
   assert.equal(savedUpiBody.code.locked, true);
 
-  // 4. Public scan of configured UPI code returns invisible instant redirect page
+  // 4. Public scan of configured UPI code with picker=true (default ON) returns UPI app picker page
+  assert.equal(savedUpiBody.code.picker, true);
+
+  const androidScan = await fetch(`${baseUrl}/q/${blankUpi1.id}`, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/124.0 Mobile Safari/537.36' },
+  });
+  assert.equal(androidScan.status, 200);
+  assert.equal(androidScan.headers.get('cache-control'), 'no-store');
+  assert.equal(androidScan.headers.get('referrer-policy'), 'no-referrer');
+  const androidHtml = await androidScan.text();
+  assert.match(androidHtml, /Pay with/);
+  assert.match(androidHtml, /Tapto Cafe/);
+  assert.match(androidHtml, /tapto\.cafe@okaxis/);
+  assert.match(androidHtml, /App not opening\? Choose 'Other UPI apps'\./);
+  assert.match(
+    androidHtml,
+    /intent:\/\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR#Intent;scheme=upi;package=com\.google\.android\.apps\.nbu\.paisa\.user;end/
+  );
+  assert.match(androidHtml, /package=com\.phonepe\.app;end/);
+  assert.match(androidHtml, /package=net\.one97\.paytm;end/);
+  assert.match(androidHtml, /package=in\.org\.npci\.upiapp;end/);
+  assert.match(androidHtml, /package=com\.dreamplug\.androidapp;end/);
+  assert.match(androidHtml, /package=in\.amazon\.mShop\.android\.shopping;end/);
+  assert.match(androidHtml, /package=com\.whatsapp;end/);
+  assert.match(androidHtml, /data-link="upi:\/\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR"/);
+  assert.doesNotMatch(androidHtml, /aid=/i);
+  assert.doesNotMatch(androidHtml, /Admin Dashboard/);
+
+  const iosScan = await fetch(`${baseUrl}/q/${blankUpi1.id}`, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15' },
+  });
+  assert.equal(iosScan.status, 200);
+  const iosHtml = await iosScan.text();
+  assert.match(iosHtml, /gpay:\/\/upi\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR/);
+  assert.match(iosHtml, /phonepe:\/\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR/);
+  assert.match(iosHtml, /paytmmp:\/\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR/);
+  assert.match(iosHtml, /credpay:\/\/upi\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR/);
+  assert.match(iosHtml, /data-link="upi:\/\/pay\?pa=tapto\.cafe%40okaxis&amp;pn=Tapto%20Cafe&amp;cu=INR"/);
+
+  // Preview picker works for admin without incrementing scan_count
+  const previewRes = await fetch(`${baseUrl}/admin/codes/${blankUpi1.id}/preview-picker`, {
+    headers: { Cookie: adminJar.header() },
+  });
+  assert.equal(previewRes.status, 200);
+  const previewHtml = await previewRes.text();
+  assert.match(previewHtml, /Pay with/);
+  const afterPreviewList = await (
+    await fetch(`${baseUrl}/admin/api/codes`, { headers: { Cookie: adminJar.header() } })
+  ).json();
+  const afterPreviewCode = afterPreviewList.codes.find((c) => c.id === blankUpi1.id);
+  assert.equal(afterPreviewCode.scan_count, 2);
+
+  // Toggle picker OFF even while locked -> /q/:id uses invisible instant redirect
+  const pickerOffRes = await fetch(`${baseUrl}/admin/api/codes/${blankUpi1.id}/picker`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({ picker: false }),
+  });
+  assert.equal(pickerOffRes.status, 200);
+  const pickerOffBody = await pickerOffRes.json();
+  assert.equal(pickerOffBody.code.picker, false);
+  assert.equal(pickerOffBody.code.locked, true);
+
   const publicUpiScan = await fetch(`${baseUrl}/q/${blankUpi1.id}`);
   assert.equal(publicUpiScan.status, 200);
   assert.equal(publicUpiScan.headers.get('cache-control'), 'no-store');
@@ -1193,4 +1260,34 @@ test('UPI QR type selector: blank UPI flow, direct UPI QR immutability, set-by-n
   const directNameBody = await directName.json();
   assert.equal(directNameBody.code.name, 'Renamed Direct Stall');
   assert.equal(directNameBody.code.upi_id, 'direct.stall@hdfcbank');
+
+  // Direct UPI QR rejects picker toggle & preview-picker
+  const directPickerRes = await fetch(`${baseUrl}/admin/api/codes/${directCode.id}/picker`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({ picker: true }),
+  });
+  assert.equal(directPickerRes.status, 403);
+  const directPreviewRes = await fetch(`${baseUrl}/admin/codes/${directCode.id}/preview-picker`, {
+    headers: { Cookie: adminJar.header() },
+  });
+  assert.equal(directPreviewRes.status, 404);
+
+  // Generate UPI code with picker=false default -> starts with picker: false
+  const genPickerOff = await fetch(`${baseUrl}/admin/api/codes/generate`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminJar.header(),
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({ count: 1, type: 'upi', direct: false, picker: false }),
+  });
+  assert.equal(genPickerOff.status, 201);
+  const genPickerOffData = await genPickerOff.json();
+  assert.equal(genPickerOffData.codes[0].picker, false);
 });

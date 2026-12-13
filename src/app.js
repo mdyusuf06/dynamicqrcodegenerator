@@ -17,6 +17,8 @@ const {
   isHttpScheme,
   validateDestinationUrl,
   buildUpiLink,
+  extractUpiDetails,
+  buildUpiPickerApps,
   normalizeBaseUrl,
   buildQrUrl,
   formatCodeNumber,
@@ -60,6 +62,7 @@ const {
   renderAdminActivationPage,
   renderPrintableSheet,
   renderAppRedirectPage,
+  renderUpiPickerPage,
 } = require('./views');
 
 function createApp({ config, codesRepo, rateLimitOptions = {} }) {
@@ -216,13 +219,35 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           return res.redirect(302, destCheck.value);
         }
 
-        // Non-http(s) deep links: minimal blank page with immediate <head> location.replace + 2s hidden fallback
         const nonce = crypto.randomBytes(16).toString('base64');
         res.setHeader('Referrer-Policy', 'no-referrer');
         res.setHeader(
           'Content-Security-Policy',
           `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'`
         );
+
+        // UPI codes with picker enabled -> mobile-first UPI app picker page (never for direct UPI QRs)
+        if (code.type === 'upi' && !code.direct && code.picker !== false) {
+          const { upiId, upiName } = extractUpiDetails(code);
+          if (upiId) {
+            const apps = buildUpiPickerApps({
+              upiId,
+              upiName: upiName || '',
+              userAgent: req.get('user-agent') || '',
+            });
+            return res.status(200).send(
+              renderUpiPickerPage({
+                upiId,
+                upiName,
+                apps,
+                nonce,
+                isPreview: false,
+              })
+            );
+          }
+        }
+
+        // Non-http(s) deep links (or picker=false): minimal blank page with immediate <head> location.replace + 2s hidden fallback
         return res.status(200).send(
           renderAppRedirectPage({
             destination: destCheck.value,
@@ -408,6 +433,12 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
 
       const type = req.body && req.body.type === 'upi' ? 'upi' : 'normal';
       const direct = type === 'upi' && Boolean(req.body && req.body.direct);
+      const picker =
+        type === 'upi' && !direct
+          ? req.body && req.body.picker !== undefined
+            ? Boolean(req.body.picker)
+            : true
+          : false;
 
       let createOpts;
       if (direct) {
@@ -422,6 +453,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           name: rawName || null,
           type: 'upi',
           direct: true,
+          picker: false,
           upiId: upiCheck.upiId,
           upiName: upiCheck.upiName,
           destination: upiCheck.destination,
@@ -433,6 +465,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           name: rawName || null,
           type,
           direct: false,
+          picker,
           upiId: null,
           upiName: null,
           destination: null,
@@ -749,6 +782,92 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
     }
   });
 
+  // Toggle "Show UPI app picker" on a UPI code (allowed anytime even when locked; inapplicable to direct/normal)
+  app.patch('/admin/api/codes/:id/picker', requireAdminApi, verifyCsrf, async (req, res, next) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!isValidCodeId(id)) {
+        return res.status(400).json({ error: 'Invalid QR code ID.' });
+      }
+
+      if (!req.body || typeof req.body.picker !== 'boolean') {
+        return res.status(400).json({ error: 'picker must be a boolean.' });
+      }
+
+      const existing = await codesRepo.getCodeById(id);
+      if (!existing) {
+        return res.status(404).json({ error: 'QR code not found.' });
+      }
+      if (existing.type !== 'upi') {
+        return res.status(400).json({ error: 'App picker is only available for UPI QR codes.' });
+      }
+      if (existing.direct) {
+        return res.status(403).json({
+          error: 'Direct UPI QRs hold the UPI ID inside the QR and do not use the picker page.',
+        });
+      }
+
+      const updated = await codesRepo.updateCodePicker(id, req.body.picker);
+      if (!updated) {
+        return res.status(404).json({ error: 'QR code not found.' });
+      }
+
+      return res.status(200).json({
+        code: {
+          ...updated,
+          qrUrl: buildQrUrl(getRequestBaseUrl(req), updated.id),
+        },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // Admin preview of the UPI app picker page (does not increment scan_count)
+  app.get('/admin/codes/:id/preview-picker', requireAdminPage, async (req, res, next) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!isValidCodeId(id)) {
+        return res.status(400).type('text/plain').send('Invalid QR code ID.');
+      }
+
+      const code = await codesRepo.getCodeById(id);
+      if (!code || code.type !== 'upi' || code.direct) {
+        return res.status(404).type('text/plain').send('UPI picker preview unavailable for this QR code.');
+      }
+
+      const extracted = extractUpiDetails(code);
+      const upiId = extracted.upiId || 'example@upi';
+      const upiName = extracted.upiName || (extracted.upiId ? null : code.name || 'Demo Payee');
+
+      const osParam = String((req.query && req.query.os) || '').toLowerCase();
+      let ua = req.get('user-agent') || '';
+      if (osParam === 'android') ua = 'Mozilla/5.0 (Linux; Android 14)';
+      else if (osParam === 'ios') ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)';
+
+      const apps = buildUpiPickerApps({ upiId, upiName: upiName || '', userAgent: ua });
+      const nonce = crypto.randomBytes(16).toString('base64');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader(
+        'Content-Security-Policy',
+        `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'`
+      );
+
+      return res.status(200).send(
+        renderUpiPickerPage({
+          upiId,
+          upiName,
+          apps,
+          nonce,
+          isPreview: true,
+        })
+      );
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   // Update destination on an unlocked code -> automatically re-locks
   app.put('/admin/api/codes/:id/destination', requireAdminApi, verifyCsrf, async (req, res, next) => {
     try {
@@ -814,6 +933,92 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           qrUrl: buildQrUrl(getRequestBaseUrl(req), updated.id),
         },
       });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // Toggle "Show UPI app picker" on a UPI code (allowed anytime even when locked; inapplicable to direct/normal)
+  app.patch('/admin/api/codes/:id/picker', requireAdminApi, verifyCsrf, async (req, res, next) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!isValidCodeId(id)) {
+        return res.status(400).json({ error: 'Invalid QR code ID.' });
+      }
+
+      if (!req.body || typeof req.body.picker !== 'boolean') {
+        return res.status(400).json({ error: 'picker must be a boolean.' });
+      }
+
+      const existing = await codesRepo.getCodeById(id);
+      if (!existing) {
+        return res.status(404).json({ error: 'QR code not found.' });
+      }
+      if (existing.type !== 'upi') {
+        return res.status(400).json({ error: 'App picker is only available for UPI QR codes.' });
+      }
+      if (existing.direct) {
+        return res.status(403).json({
+          error: 'Direct UPI QRs hold the UPI ID inside the QR and do not use the picker page.',
+        });
+      }
+
+      const updated = await codesRepo.updateCodePicker(id, req.body.picker);
+      if (!updated) {
+        return res.status(404).json({ error: 'QR code not found.' });
+      }
+
+      return res.status(200).json({
+        code: {
+          ...updated,
+          qrUrl: buildQrUrl(getRequestBaseUrl(req), updated.id),
+        },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // Admin preview of the UPI app picker page (does not increment scan_count)
+  app.get('/admin/codes/:id/preview-picker', requireAdminPage, async (req, res, next) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!isValidCodeId(id)) {
+        return res.status(400).type('text/plain').send('Invalid QR code ID.');
+      }
+
+      const code = await codesRepo.getCodeById(id);
+      if (!code || code.type !== 'upi' || code.direct) {
+        return res.status(404).type('text/plain').send('UPI picker preview unavailable for this QR code.');
+      }
+
+      const extracted = extractUpiDetails(code);
+      const upiId = extracted.upiId || 'example@upi';
+      const upiName = extracted.upiName || (extracted.upiId ? null : code.name || 'Demo Payee');
+
+      const osParam = String((req.query && req.query.os) || '').toLowerCase();
+      let ua = req.get('user-agent') || '';
+      if (osParam === 'android') ua = 'Mozilla/5.0 (Linux; Android 14)';
+      else if (osParam === 'ios') ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)';
+
+      const apps = buildUpiPickerApps({ upiId, upiName: upiName || '', userAgent: ua });
+      const nonce = crypto.randomBytes(16).toString('base64');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader(
+        'Content-Security-Policy',
+        `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'`
+      );
+
+      return res.status(200).send(
+        renderUpiPickerPage({
+          upiId,
+          upiName,
+          apps,
+          nonce,
+          isPreview: true,
+        })
+      );
     } catch (err) {
       return next(err);
     }
