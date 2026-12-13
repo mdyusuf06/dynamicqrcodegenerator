@@ -130,6 +130,17 @@ function renderAdminActivationPage({ code, csrfToken }) {
         <strong>Saved &amp; Locked!</strong> ${escapeHtml(numLabel)} now redirects scans to:
         <div id="savedDestinationText" class="mono text-xs break-all mt-1"></div>
       </div>
+      <div id="activationWarning" class="alert alert-warning hidden" role="note"></div>
+      <div id="directUpiBox" class="card-sub stack-sm hidden">
+        <div class="text-xs font-bold">Download direct UPI QR</div>
+        <div class="btn-row-start">
+          <a id="directUpiPngLink" href="#" download="" class="btn btn-secondary btn-sm">PNG</a>
+          <a id="directUpiSvgLink" href="#" download="" class="btn btn-secondary btn-sm">SVG</a>
+        </div>
+        <p class="text-xs text-muted">
+          This QR holds the UPI link directly. It works in UPI apps, but changing the link in the dashboard will NOT update it. Don't print it if you may change the link.
+        </p>
+      </div>
       <div class="btn-row">
         <a id="testRedirectLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
           Test Redirect
@@ -198,26 +209,27 @@ function renderAppRedirectPage({ destination, nonce }) {
     .replace(/\//g, '\\/')
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029');
+  const safeNonce = escapeHtml(nonce);
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="referrer" content="no-referrer" />
-  <title>Opening App…</title>
-  <link rel="stylesheet" href="/css/styles.css" />
-  <script nonce="${escapeHtml(nonce)}">window.location.replace(${safeJsonLink});</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title></title>
+<style nonce="${safeNonce}">
+html,body{margin:0;height:100%;background:#fff;font-family:system-ui,-apple-system,sans-serif}
+@media(prefers-color-scheme:dark){html,body{background:#0b1120}}
+body{display:flex;align-items:center;justify-content:center}
+.open-btn{opacity:0;visibility:hidden;pointer-events:none;padding:14px 24px;border-radius:12px;background:#2563eb;color:#fff;font-weight:600;font-size:16px;text-decoration:none;animation:r 0s linear 2s forwards}
+.was-hidden .open-btn{animation:none;opacity:0;visibility:hidden;pointer-events:none}
+@keyframes r{to{opacity:1;visibility:visible;pointer-events:auto}}
+</style>
+<script nonce="${safeNonce}">location.replace(${safeJsonLink});document.addEventListener("visibilitychange",function(){if(document.hidden)document.documentElement.classList.add("was-hidden")});</script>
 </head>
-<body class="page-center">
-  <main class="card card-narrow text-center stack-md">
-    <div class="icon-badge neutral" aria-hidden="true">QR</div>
-    <h1 class="heading-md">Opening App…</h1>
-    <p class="text-muted text-sm">If your app does not open automatically, tap the button below.</p>
-    <a href="${escapeHtml(destination)}" rel="noopener noreferrer" class="btn btn-primary btn-full btn-lg">
-      Open app
-    </a>
-  </main>
+<body>
+<a class="open-btn" href="${escapeHtml(destination)}" rel="noopener noreferrer">Open payment app</a>
 </body>
 </html>`;
 }

@@ -630,9 +630,17 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.equal(lockedBody.locked, true);
   }
 
-  // 15c. Save UPI deep link verbatim via #003, scan /q/:id -> HTML app redirect + Open app + scan_count
+  // 15c. Save UPI deep link (auto-append &cu=INR when missing, warn on aid=), minimal invisible redirect, direct UPI QR
   {
-    const upiLink = 'upi://pay?pa=name@bank&pn=Name&cu=INR';
+    // Verify missing cu= is normalized to &cu=INR while preserving everything else, and aid= triggers a warning without blocking
+    const aidCheck = validateDestinationUrl('upi://pay?pa=merchant@bank&pn=Shop%20One&aid=uGICAgID');
+    assert.equal(aidCheck.valid, true);
+    assert.equal(aidCheck.value, 'upi://pay?pa=merchant@bank&pn=Shop%20One&aid=uGICAgID&cu=INR');
+    assert.ok(aidCheck.warnings.some((w) => w.includes('aid=')));
+
+    // Submit without cu= and verify backend appends &cu=INR automatically
+    const upiInput = 'upi://pay?pa=name@bank&pn=Name';
+    const expectedUpi = 'upi://pay?pa=name@bank&pn=Name&cu=INR';
     const setUpiRes = await fetch(`${baseUrl}/admin/api/codes/set-by-identifier`, {
       method: 'POST',
       headers: {
@@ -640,26 +648,58 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
         Cookie: adminJar.header(),
         'X-CSRF-Token': csrfToken,
       },
-      body: JSON.stringify({ identifier: '#003', destination: `  ${upiLink}  ` }),
+      body: JSON.stringify({ identifier: '#003', destination: `  ${upiInput}  ` }),
     });
     assert.equal(setUpiRes.status, 200);
     const upiBody = await setUpiRes.json();
-    assert.equal(upiBody.code.destination, upiLink);
+    assert.equal(upiBody.code.destination, expectedUpi);
     assert.equal(upiBody.code.locked, true);
 
     const upiScan = await fetch(`${baseUrl}/q/${code3.id}`, { redirect: 'manual' });
     assert.equal(upiScan.status, 200);
+    assert.equal(upiScan.headers.get('cache-control'), 'no-store');
     assert.equal(upiScan.headers.get('referrer-policy'), 'no-referrer');
     const upiHtml = await upiScan.text();
-    assert.ok(upiHtml.includes('window.location.replace("upi:\\/\\/pay?pa=name@bank\\u0026pn=Name\\u0026cu=INR")'));
-    assert.ok(upiHtml.includes('Open app'));
+    assert.ok(upiHtml.includes('<meta name="referrer" content="no-referrer">'));
+    assert.ok(upiHtml.includes('prefers-color-scheme:dark'));
+    assert.ok(!upiHtml.includes('/css/styles.css'), 'Minimal redirect page must not load dashboard styles');
+    assert.ok(!upiHtml.includes('Dynamic QR Manager'), 'Must not include dashboard header/text');
+    assert.ok(upiHtml.includes('location.replace("upi:\\/\\/pay?pa=name@bank\\u0026pn=Name\\u0026cu=INR")'));
+    assert.ok(upiHtml.includes('Open payment app'));
     assert.ok(upiHtml.includes('href="upi://pay?pa=name@bank&amp;pn=Name&amp;cu=INR"'));
+    assert.ok(upiHtml.includes('animation:r 0s linear 2s forwards'));
 
+    // Give background scan_count promise a tick to finish
+    await new Promise((r) => setTimeout(r, 20));
     const listAfterUpi = await (
       await fetch(`${baseUrl}/admin/api/codes`, { headers: { Cookie: adminJar.header() } })
     ).json();
     const updated3 = listAfterUpi.codes.find((c) => c.id === code3.id);
     assert.equal(updated3.scan_count, 1);
+
+    // Direct UPI QR endpoints: reject non-UPI codes (400), serve direct UPI PNG/SVG for code3
+    const nonUpiReject = await fetch(`${baseUrl}/admin/api/codes/${code2.id}/upi-qr.png`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(nonUpiReject.status, 400);
+
+    const directPngRes = await fetch(`${baseUrl}/admin/api/codes/${code3.id}/upi-qr.png`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(directPngRes.status, 200);
+    assert.equal(directPngRes.headers.get('content-type'), 'image/png');
+    const directPngBuf = Buffer.from(await directPngRes.arrayBuffer());
+    const directMeta = await sharp(directPngBuf).metadata();
+    assert.equal(directMeta.width, 1200);
+
+    const directSvgRes = await fetch(`${baseUrl}/admin/api/codes/${code3.id}/upi-qr.svg`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(directSvgRes.status, 200);
+    const directSvgText = await directSvgRes.text();
+    assert.ok(directSvgText.includes('<svg'));
+    assert.ok(!directSvgText.includes('<text'));
+    assert.ok(directSvgText.includes('fill="#111"'));
 
     // Verify all allowed app schemes validate verbatim without re-encoding
     for (const appLink of [

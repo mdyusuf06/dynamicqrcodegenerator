@@ -11,10 +11,15 @@
     const reopenBtn = document.getElementById('reopenFormBtn');
     const savedDestText = document.getElementById('savedDestinationText');
     const testRedirectLink = document.getElementById('testRedirectLink');
+    const activationWarning = document.getElementById('activationWarning');
+    const directUpiBox = document.getElementById('directUpiBox');
+    const directUpiPngLink = document.getElementById('directUpiPngLink');
+    const directUpiSvgLink = document.getElementById('directUpiSvgLink');
 
     if (!card || !form || !destinationInput) return;
 
     const codeId = card.getAttribute('data-code-id');
+    const codeNumber = (card.getAttribute('data-code-number') || '').replace(/^#/, '');
     const csrfMeta = document.querySelector('meta[name="csrf-token"]');
     const csrfToken = csrfMeta ? csrfMeta.getAttribute('content') : '';
 
@@ -63,6 +68,22 @@
         donePanel.classList.remove('hidden');
         savedDestText.textContent = data.code.destination;
         testRedirectLink.setAttribute('href', '/q/' + encodeURIComponent(codeId));
+
+        if (activationWarning && Array.isArray(data.warnings) && data.warnings.length > 0) {
+          activationWarning.textContent = data.warnings.join(' ');
+          activationWarning.classList.remove('hidden');
+        } else if (activationWarning) {
+          activationWarning.classList.add('hidden');
+        }
+
+        if (directUpiBox && /^upi:\/\//i.test(data.code.destination || '')) {
+          const numFile = codeNumber || String(data.code.number || '').padStart(3, '0');
+          directUpiPngLink.setAttribute('href', '/admin/api/codes/' + encodeURIComponent(codeId) + '/upi-qr.png');
+          directUpiPngLink.setAttribute('download', 'upi-qr-' + numFile + '.png');
+          directUpiSvgLink.setAttribute('href', '/admin/api/codes/' + encodeURIComponent(codeId) + '/upi-qr.svg');
+          directUpiSvgLink.setAttribute('download', 'upi-qr-' + numFile + '.svg');
+          directUpiBox.classList.remove('hidden');
+        }
       } catch (err) {
         showAlert(err.message || 'Unable to save destination URL.', true);
       } finally {

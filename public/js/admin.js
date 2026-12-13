@@ -176,6 +176,42 @@
     return /^https?:\/\//i.test(String(url || '').trim());
   }
 
+  function isUpiUrl(url) {
+    return /^upi:\/\//i.test(String(url || '').trim());
+  }
+
+  function renderQrActions(code) {
+    const numFile = String(code.number).padStart(3, '0');
+    const pngUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/qr.png';
+    const svgUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/qr.svg';
+
+    let html =
+      '<div class="actions-stack">' +
+      '<div class="actions-cell">' +
+      '<a href="' + pngUrl + '" download="qr-' + esc(numFile) + '.png" class="btn btn-secondary btn-xs">PNG</a>' +
+      '<a href="' + svgUrl + '" download="qr-' + esc(numFile) + '.svg" class="btn btn-secondary btn-xs">SVG</a>' +
+      '<button type="button" class="btn btn-danger btn-xs" data-action="delete" data-id="' + esc(code.id) + '">Delete</button>' +
+      '</div>' +
+      '<p class="qr-tip-text">Scan with the phone camera. UPI app scanners need the Direct UPI QR.</p>';
+
+    if (isUpiUrl(code.destination)) {
+      const upiPngUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/upi-qr.png';
+      const upiSvgUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/upi-qr.svg';
+      html +=
+        '<div class="upi-direct-box">' +
+        '<div class="actions-cell">' +
+        '<span class="text-xs font-bold">Download direct UPI QR:</span>' +
+        '<a href="' + upiPngUrl + '" download="upi-qr-' + esc(numFile) + '.png" class="btn btn-secondary btn-xs">PNG</a>' +
+        '<a href="' + upiSvgUrl + '" download="upi-qr-' + esc(numFile) + '.svg" class="btn btn-secondary btn-xs">SVG</a>' +
+        '</div>' +
+        '<p class="upi-direct-warning">This QR holds the UPI link directly. It works in UPI apps, but changing the link in the dashboard will NOT update it. Don&#39;t print it if you may change the link.</p>' +
+        '</div>';
+    }
+
+    html += '</div>';
+    return html;
+  }
+
   function renderDestinationControl(code) {
     const isBlank = !code.destination;
     if (isBlank) {
@@ -270,11 +306,7 @@
             '<span>Scans: <strong>' + esc(code.scan_count) + '</strong></span>' +
             '<span>Created: ' + esc(formatDate(code.created_at)) + '</span>' +
             '</div>' +
-            '<div class="actions-cell">' +
-            '<a href="' + pngUrl + '" download="qr-' + esc(numFile) + '.png" class="btn btn-secondary btn-xs">PNG</a>' +
-            '<a href="' + svgUrl + '" download="qr-' + esc(numFile) + '.svg" class="btn btn-secondary btn-xs">SVG</a>' +
-            '<button type="button" class="btn btn-danger btn-xs" data-action="delete" data-id="' + esc(code.id) + '">Delete</button>' +
-            '</div>' +
+            renderQrActions(code) +
             '</article>'
           );
         })
@@ -308,13 +340,7 @@
           '<td>' + renderDestinationControl(code) + '</td>' +
           '<td><strong>' + esc(code.scan_count) + '</strong></td>' +
           '<td class="text-xs text-muted">' + esc(formatDate(code.created_at)) + '</td>' +
-          '<td>' +
-          '<div class="actions-cell">' +
-          '<a href="' + pngUrl + '" download="qr-' + esc(numFile) + '.png" class="btn btn-secondary btn-xs">PNG</a>' +
-          '<a href="' + svgUrl + '" download="qr-' + esc(numFile) + '.svg" class="btn btn-secondary btn-xs">SVG</a>' +
-          '<button type="button" class="btn btn-danger btn-xs" data-action="delete" data-id="' + esc(code.id) + '">Delete</button>' +
-          '</div>' +
-          '</td>' +
+          '<td>' + renderQrActions(code) + '</td>' +
           '</tr>'
         );
       })
@@ -449,8 +475,12 @@
           renderCodes();
           manualIdentifier.value = '';
           manualDestination.value = '';
+          const warnText =
+            Array.isArray(data.warnings) && data.warnings.length > 0
+              ? ' Note: ' + data.warnings.join(' ')
+              : '';
           showGlobalAlert(
-            'Saved link for ' + formatNumberLabel(data.code.number) + ' and locked.',
+            'Saved link for ' + formatNumberLabel(data.code.number) + ' and locked.' + warnText,
             false
           );
         }
@@ -636,7 +666,11 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ destination: destination }),
         });
-        showGlobalAlert('Link saved and code locked.', false);
+        const warnSuffix =
+          Array.isArray(data.warnings) && data.warnings.length > 0
+            ? ' Note: ' + data.warnings.join(' ')
+            : '';
+        showGlobalAlert('Link saved and code locked.' + warnSuffix, false);
       } else if (action === 'save-unlocked') {
         const input = form.querySelector('input[name="destination"]');
         const destination = input ? input.value.trim() : '';
@@ -645,7 +679,11 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ destination: destination }),
         });
-        showGlobalAlert('Destination updated and code re-locked.', false);
+        const warnSuffix2 =
+          Array.isArray(data.warnings) && data.warnings.length > 0
+            ? ' Note: ' + data.warnings.join(' ')
+            : '';
+        showGlobalAlert('Destination updated and code re-locked.' + warnSuffix2, false);
       }
 
       if (data && data.code) {

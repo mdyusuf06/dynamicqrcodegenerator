@@ -361,6 +361,67 @@ a:hover {
   border-color: rgba(22, 163, 74, 0.25);
 }
 
+.alert-warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-color: rgba(217, 119, 6, 0.28);
+}
+
+.card-sub {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.75rem;
+}
+
+.stack-sm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.btn-row-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.font-bold {
+  font-weight: 700;
+}
+
+.actions-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  max-width: 300px;
+}
+
+.qr-tip-text {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.upi-direct-box {
+  background: var(--warning-soft);
+  border: 1px solid rgba(217, 119, 6, 0.3);
+  border-radius: 8px;
+  padding: 0.45rem 0.55rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.upi-direct-warning {
+  margin: 0;
+  font-size: 0.68rem;
+  color: var(--warning);
+  line-height: 1.35;
+}
+
 /* Activation page */
 .activation-header {
   text-align: center;

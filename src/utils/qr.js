@@ -126,7 +126,26 @@ function validateDestinationUrl(rawUrl) {
     }
   }
 
-  return { valid: true, value: trimmed, scheme };
+  let value = trimmed;
+  const warnings = [];
+
+  if (scheme === 'upi') {
+    if (/^upi:\/\/pay(\?|$)/i.test(value) && !/[?&]cu=/i.test(value)) {
+      if (value.includes('?')) {
+        const sep = value.endsWith('?') || value.endsWith('&') ? '' : '&';
+        value = `${value}${sep}cu=INR`;
+      } else {
+        value = `${value}?cu=INR`;
+      }
+    }
+    if (/[?&]aid=/i.test(value)) {
+      warnings.push(
+        'This UPI link contains an aid= parameter, which some UPI apps may handle differently or restrict.'
+      );
+    }
+  }
+
+  return { valid: true, value, scheme, warnings };
 }
 
 /**

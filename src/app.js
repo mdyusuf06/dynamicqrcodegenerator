@@ -8,7 +8,7 @@ const helmet = require('helmet');
 const bcrypt = require('bcrypt');
 
 const { loadConfig } = require('./config');
-const { createLazySupabaseClient } = require('./supabase');
+const { createSupabaseClient } = require('./supabase');
 const { createCodesRepo } = require('./db/codesRepo');
 
 const {
@@ -21,10 +21,31 @@ const {
   formatCodeNumber,
   sanitizeNextPath,
 } = require('./utils/qr');
-const {
-  generateLabeledQrSvg,
-  generateLabeledQrPng,
-} = require('./utils/qrImage');
+
+// Lazy-load heavy image modules (sharp, opentype.js, qrcode) only on image/print routes
+// so /q/:id stays lightweight while Vercel's file tracer still bundles assets/fonts/.
+let qrImageMod = null;
+function getQrImage() {
+  if (!qrImageMod) {
+    qrImageMod = require('./utils/qrImage');
+  }
+  return qrImageMod;
+}
+
+function fireAndForgetScanIncrement(codesRepo, id) {
+  const p = Promise.resolve()
+    .then(() => codesRepo.incrementScanCount(id))
+    .catch(() => {
+      console.error('Failed to increment scan_count for code:', id);
+    });
+  try {
+    const ctxSymbol = Symbol.for('@vercel/request-context');
+    const ctx = globalThis[ctxSymbol] && globalThis[ctxSymbol].get && globalThis[ctxSymbol].get();
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(p);
+    }
+  } catch (_) {}
+}
 const {
   ensureCsrfToken,
   verifyCsrf,
@@ -129,7 +150,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         );
       }
 
-      // Active QR code -> increment scan count atomically & redirect
+      // Active QR code -> increment scan count without blocking & redirect
       if (code.destination) {
         const destCheck = validateDestinationUrl(code.destination);
         if (!destCheck.valid) {
@@ -142,22 +163,19 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           );
         }
 
-        try {
-          await codesRepo.incrementScanCount(code.id);
-        } catch (err) {
-          console.error('Failed to increment scan_count for code:', code.id);
-        }
+        fireAndForgetScanIncrement(codesRepo, code.id);
+        res.setHeader('Cache-Control', 'no-store');
 
         if (isHttpScheme(destCheck.value)) {
           return res.redirect(302, destCheck.value);
         }
 
-        // Non-http(s) deep links (upi://, tel:, mailto:, etc.): serve immediate JS redirect + "Open app" fallback
+        // Non-http(s) deep links: minimal blank page with immediate <head> location.replace + 2s hidden fallback
         const nonce = crypto.randomBytes(16).toString('base64');
         res.setHeader('Referrer-Policy', 'no-referrer');
         res.setHeader(
           'Content-Security-Policy',
-          `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self'; style-src-attr 'none'; img-src 'self' data:; frame-ancestors 'none'`
+          `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'`
         );
         return res.status(200).send(
           renderAppRedirectPage({
@@ -284,6 +302,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       });
 
       const reqBase = getRequestBaseUrl(req);
+      const { generateLabeledQrSvg } = getQrImage();
       const items = filtered.map((code) => {
         const qrUrl = buildQrUrl(reqBase, code.id);
         const svg = generateLabeledQrSvg({
@@ -405,6 +424,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           ...updated,
           qrUrl,
         },
+        warnings: destCheck.warnings || [],
       });
     } catch (err) {
       return next(err);
@@ -423,7 +443,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       }
 
       const qrUrl = buildQrUrl(getRequestBaseUrl(req), code.id);
-      const pngBuffer = await generateLabeledQrPng({
+      const pngBuffer = await getQrImage().generateLabeledQrPng({
         qrUrl,
         number: code.number,
         width: 1200,
@@ -450,7 +470,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       }
 
       const qrUrl = buildQrUrl(getRequestBaseUrl(req), code.id);
-      const svg = generateLabeledQrSvg({
+      const svg = getQrImage().generateLabeledQrSvg({
         qrUrl,
         number: code.number,
         width: 400,
@@ -459,6 +479,65 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       const numPart = formatCodeNumber(code.number).replace('#', '');
       res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
       res.setHeader('Content-Disposition', `inline; filename="qr-${numPart}.svg"`);
+      return res.status(200).send(svg);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // Direct UPI QR (encodes code.destination directly when it starts with upi://)
+  app.get('/admin/api/codes/:id/upi-qr.png', requireAdminApi, async (req, res, next) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!isValidCodeId(id)) {
+        return res.status(400).json({ error: 'Invalid QR code ID.' });
+      }
+      const code = await codesRepo.getCodeById(id);
+      if (!code) {
+        return res.status(404).json({ error: 'QR code not found.' });
+      }
+      if (!code.destination || !/^upi:\/\//i.test(code.destination)) {
+        return res.status(400).json({ error: 'Direct UPI QR is only available for upi:// destinations.' });
+      }
+
+      const pngBuffer = await getQrImage().generateLabeledQrPng({
+        qrUrl: code.destination,
+        number: code.number,
+        width: 1200,
+      });
+
+      const numPart = formatCodeNumber(code.number).replace('#', '');
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Content-Disposition', `inline; filename="upi-qr-${numPart}.png"`);
+      return res.status(200).send(pngBuffer);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.get('/admin/api/codes/:id/upi-qr.svg', requireAdminApi, async (req, res, next) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!isValidCodeId(id)) {
+        return res.status(400).json({ error: 'Invalid QR code ID.' });
+      }
+      const code = await codesRepo.getCodeById(id);
+      if (!code) {
+        return res.status(404).json({ error: 'QR code not found.' });
+      }
+      if (!code.destination || !/^upi:\/\//i.test(code.destination)) {
+        return res.status(400).json({ error: 'Direct UPI QR is only available for upi:// destinations.' });
+      }
+
+      const svg = getQrImage().generateLabeledQrSvg({
+        qrUrl: code.destination,
+        number: code.number,
+        width: 400,
+      });
+
+      const numPart = formatCodeNumber(code.number).replace('#', '');
+      res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+      res.setHeader('Content-Disposition', `inline; filename="upi-qr-${numPart}.svg"`);
       return res.status(200).send(svg);
     } catch (err) {
       return next(err);
@@ -498,6 +577,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           ...updated,
           qrUrl: buildQrUrl(getRequestBaseUrl(req), updated.id),
         },
+        warnings: destCheck.warnings || [],
       });
     } catch (err) {
       return next(err);
@@ -605,6 +685,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           ...updated,
           qrUrl: buildQrUrl(getRequestBaseUrl(req), updated.id),
         },
+        warnings: destCheck.warnings || [],
       });
     } catch (err) {
       return next(err);
@@ -793,11 +874,11 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
 }
 
 const defaultConfig = loadConfig();
-const defaultLazySupabase = createLazySupabaseClient(
+const defaultSupabase = createSupabaseClient(
   defaultConfig.supabaseUrl,
   defaultConfig.supabaseSecretKey
 );
-const defaultCodesRepo = createCodesRepo(defaultLazySupabase);
+const defaultCodesRepo = createCodesRepo(defaultSupabase);
 const app = createApp({ config: defaultConfig, codesRepo: defaultCodesRepo });
 
 app.createApp = createApp;
