@@ -390,7 +390,7 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.equal(loginPostRes.headers.get('location'), `/q/${code1.id}`);
   }
 
-  // 9. Admin scan of blank QR code shows set-link form with #001, short ID, Save, and Cancel
+  // 9. Admin scan of blank QR code shows set-link form with #001 (without showing raw random ID)
   {
     const res = await fetch(`${baseUrl}/q/${code1.id}`, {
       headers: { Cookie: adminJar.header() },
@@ -398,7 +398,7 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.ok(html.includes('#001'));
-    assert.ok(html.includes(code1.id));
+    assert.ok(!html.includes(`ID: <strong>${code1.id}</strong>`));
     assert.ok(html.includes('Save'));
     assert.ok(html.includes('Cancel'));
   }
@@ -510,7 +510,7 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.equal(scan3.headers.get('location'), 'https://example.com/updated');
   }
 
-  // 15. Download labeled PNG (via sharp), labeled SVG (<text>), and Printable Sheet
+  // 15. Download high-res PNG (>=1000px), SVG (<text> #001 only), and Printable Sheet
   {
     const pngRes = await fetch(`${baseUrl}/admin/api/codes/${code1.id}/qr.png`, {
       headers: { Cookie: adminJar.header() },
@@ -520,11 +520,12 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     const pngBuf = Buffer.from(await pngRes.arrayBuffer());
     assert.deepEqual(pngBuf.subarray(0, 4), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     const meta = await sharp(pngBuf).metadata();
-    assert.equal(meta.width, 512);
-    assert.ok(meta.height > 512, 'PNG height must include bottom label strip');
-    // Verify label strip contains non-white rendered text pixels
+    assert.ok(meta.width >= 1000, `PNG width (${meta.width}) must be at least 1000px`);
+    assert.equal(meta.width, 1200);
+    assert.ok(meta.height > 1200, 'PNG height must include bottom label strip');
+    // Verify label strip contains dark rendered text pixels
     const labelPixels = await sharp(pngBuf)
-      .extract({ left: 0, top: 512, width: 512, height: meta.height - 512 })
+      .extract({ left: 0, top: 1200, width: 1200, height: meta.height - 1200 })
       .raw()
       .toBuffer();
     assert.ok(labelPixels.some((b) => b < 100), 'PNG label strip must contain dark text pixels');
@@ -536,8 +537,11 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     const svgText = await svgRes.text();
     assert.ok(svgText.includes('<svg'));
     assert.ok(svgText.includes('<text'));
+    assert.ok(svgText.includes('font-family="Inter, Arial, Helvetica, sans-serif"'));
+    assert.ok(svgText.includes('font-weight="600"'));
+    assert.ok(svgText.includes('fill="#111"'));
     assert.ok(svgText.includes('#001'));
-    assert.ok(svgText.includes(code1.id));
+    assert.ok(!svgText.includes(code1.id), 'SVG must not display the random short ID');
 
     const printRes = await fetch(`${baseUrl}/admin/print`, {
       headers: { Cookie: adminJar.header() },
@@ -545,13 +549,24 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.equal(printRes.status, 200);
     const printHtml = await printRes.text();
     assert.ok(printHtml.includes('#001'));
-    assert.ok(printHtml.includes(code1.id));
+    assert.ok(!printHtml.includes(code1.id), 'Printable sheet must not show the random short ID');
     assert.ok(printHtml.includes('<svg'));
     assert.ok(printHtml.includes('<text'));
   }
 
-  // 15b. Set link manually by number (#002) or ID, and enforce lock on subsequent overwrite
+  // 15b. Set link manually by number (2 or #002), reject non-numeric IDs, and enforce lock
   {
+    const rejectRawId = await fetch(`${baseUrl}/admin/api/codes/set-by-identifier`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ identifier: code2.id, destination: 'https://example.com/two' }),
+    });
+    assert.equal(rejectRawId.status, 400);
+
     const setByNumRes = await fetch(`${baseUrl}/admin/api/codes/set-by-identifier`, {
       method: 'POST',
       headers: {
@@ -574,7 +589,7 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
         Cookie: adminJar.header(),
         'X-CSRF-Token': csrfToken,
       },
-      body: JSON.stringify({ identifier: code2.id, destination: 'https://example.com/other' }),
+      body: JSON.stringify({ identifier: '2', destination: 'https://example.com/other' }),
     });
     assert.equal(lockedOverwrite.status, 409);
     const lockedBody = await lockedOverwrite.json();

@@ -13,6 +13,7 @@ const { createCodesRepo } = require('./db/codesRepo');
 
 const {
   isValidCodeId,
+  parseCodeNumber,
   isValidHttpUrl,
   normalizeBaseUrl,
   buildQrUrl,
@@ -151,11 +152,9 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       // If logged in, show the set-link form directly; otherwise redirect to /login?next=/q/<id>
       if (req.session && req.session.isAdmin === true) {
         const csrfToken = ensureCsrfToken(req);
-        const qrUrl = buildQrUrl(getRequestBaseUrl(req), code.id);
         return res.status(200).send(
           renderAdminActivationPage({
             code,
-            qrUrl,
             csrfToken,
           })
         );
@@ -271,8 +270,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         const svg = generateLabeledQrSvg({
           qrUrl,
           number: code.number,
-          id: code.id,
-          width: 220,
+          width: 240,
         });
         return { code, svg, qrUrl };
       });
@@ -333,24 +331,25 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
     }
   });
 
-  // Set link manually by number (#001 / 1) or short ID
+  // Set link manually by QR number (e.g. 4 or #004)
   app.post('/admin/api/codes/set-by-identifier', requireAdminApi, verifyCsrf, async (req, res, next) => {
     try {
-      const identifier =
-        req.body && typeof req.body.identifier === 'string' ? req.body.identifier.trim() : '';
+      const rawNumber =
+        req.body && (req.body.number !== undefined ? req.body.number : req.body.identifier);
       const destination =
         req.body && typeof req.body.destination === 'string' ? req.body.destination.trim() : '';
 
-      if (!identifier) {
-        return res.status(400).json({ error: 'Code number or ID is required.' });
+      const num = parseCodeNumber(rawNumber);
+      if (num === null) {
+        return res.status(400).json({ error: 'Please enter a valid QR number (e.g. 4 or #004).' });
       }
       if (!isValidHttpUrl(destination)) {
         return res.status(400).json({ error: 'Destination must be a valid http:// or https:// URL.' });
       }
 
-      const existing = await codesRepo.findCodeByIdentifier(identifier);
+      const existing = await codesRepo.getCodeByNumber(num);
       if (!existing) {
-        return res.status(404).json({ error: 'No QR code found for that number or ID.' });
+        return res.status(404).json({ error: `No QR code found for ${formatCodeNumber(num)}.` });
       }
 
       const reqBase = getRequestBaseUrl(req);
@@ -358,7 +357,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
 
       if (existing.locked) {
         return res.status(409).json({
-          error: `Code ${formatCodeNumber(existing.number)} (${existing.id}) is locked. Unlock it with your admin password before changing its link.`,
+          error: `Code ${formatCodeNumber(existing.number)} is locked. Unlock it with your admin password before changing its link.`,
           locked: true,
           code: { ...existing, qrUrl },
         });
@@ -370,7 +369,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
 
       if (!updated) {
         return res.status(409).json({
-          error: `Code ${formatCodeNumber(existing.number)} (${existing.id}) is locked. Unlock it first.`,
+          error: `Code ${formatCodeNumber(existing.number)} is locked. Unlock it first.`,
           locked: true,
         });
       }
@@ -401,13 +400,12 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       const pngBuffer = await generateLabeledQrPng({
         qrUrl,
         number: code.number,
-        id: code.id,
-        width: 512,
+        width: 1200,
       });
 
       const numPart = formatCodeNumber(code.number).replace('#', '');
       res.setHeader('Content-Type', 'image/png');
-      res.setHeader('Content-Disposition', `inline; filename="qr-${numPart}-${code.id}.png"`);
+      res.setHeader('Content-Disposition', `inline; filename="qr-${numPart}.png"`);
       return res.status(200).send(pngBuffer);
     } catch (err) {
       return next(err);
@@ -429,13 +427,12 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       const svg = generateLabeledQrSvg({
         qrUrl,
         number: code.number,
-        id: code.id,
         width: 400,
       });
 
       const numPart = formatCodeNumber(code.number).replace('#', '');
       res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
-      res.setHeader('Content-Disposition', `inline; filename="qr-${numPart}-${code.id}.svg"`);
+      res.setHeader('Content-Disposition', `inline; filename="qr-${numPart}.svg"`);
       return res.status(200).send(svg);
     } catch (err) {
       return next(err);

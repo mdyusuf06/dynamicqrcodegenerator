@@ -122,10 +122,9 @@
       if (!q) return true;
       const numPlain = String(c.number);
       const numPadded = String(c.number).padStart(3, '0');
-      const idMatch = c.id.toLowerCase().includes(q);
       const numMatch = numPlain.includes(q) || numPadded.includes(q);
       const destMatch = (c.destination || '').toLowerCase().includes(q);
-      return idMatch || numMatch || destMatch;
+      return numMatch || destMatch;
     });
   }
 
@@ -189,18 +188,19 @@
       const cards = filtered
         .map(function (code) {
           const numLabel = formatNumberLabel(code.number);
+          const numFile = String(code.number).padStart(3, '0');
           const pngUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/qr.png';
           const svgUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/qr.svg';
           return (
             '<article class="code-card">' +
             '<div class="code-card-top">' +
-            '<strong>' + esc(numLabel) + ' <span class="text-muted mono text-xs">(' + esc(code.id) + ')</span></strong>' +
+            '<strong>' + esc(numLabel) + '</strong>' +
             '<div>' + renderStatusBadges(code) + '</div>' +
             '</div>' +
             '<div class="code-card-preview">' +
             '<img class="qr-thumb-lg" src="' + svgUrl + '" alt="QR ' + esc(numLabel) + '" loading="lazy" />' +
             '<div class="code-card-preview-info">' +
-            '<span class="text-xs text-muted mono break-all">' + esc(code.qrUrl) + '</span>' +
+            '<span class="text-xs text-muted">QR Code ' + esc(numLabel) + '</span>' +
             '<a href="/q/' + esc(code.id) + '" target="_blank" rel="noopener noreferrer" class="text-xs">Test Scan</a>' +
             '</div>' +
             '</div>' +
@@ -210,8 +210,8 @@
             '<span>Created: ' + esc(formatDate(code.created_at)) + '</span>' +
             '</div>' +
             '<div class="actions-cell">' +
-            '<a href="' + pngUrl + '" download="qr-' + esc(code.number) + '-' + esc(code.id) + '.png" class="btn btn-secondary btn-xs">PNG</a>' +
-            '<a href="' + svgUrl + '" download="qr-' + esc(code.number) + '-' + esc(code.id) + '.svg" class="btn btn-secondary btn-xs">SVG</a>' +
+            '<a href="' + pngUrl + '" download="qr-' + esc(numFile) + '.png" class="btn btn-secondary btn-xs">PNG</a>' +
+            '<a href="' + svgUrl + '" download="qr-' + esc(numFile) + '.svg" class="btn btn-secondary btn-xs">SVG</a>' +
             '<button type="button" class="btn btn-danger btn-xs" data-action="delete" data-id="' + esc(code.id) + '">Delete</button>' +
             '</div>' +
             '</article>'
@@ -226,11 +226,12 @@
     const rows = filtered
       .map(function (code) {
         const numLabel = formatNumberLabel(code.number);
+        const numFile = String(code.number).padStart(3, '0');
         const pngUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/qr.png';
         const svgUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/qr.svg';
         return (
           '<tr>' +
-          '<td><strong>' + esc(numLabel) + '</strong><div class="mono text-xs text-muted">' + esc(code.id) + '</div></td>' +
+          '<td><strong>' + esc(numLabel) + '</strong></td>' +
           '<td><img class="qr-thumb" src="' + svgUrl + '" alt="QR ' + esc(numLabel) + '" loading="lazy" />' +
           '<a href="/q/' + esc(code.id) + '" target="_blank" rel="noopener noreferrer" class="text-xs">Scan URL</a></td>' +
           '<td>' + renderStatusBadges(code) + '</td>' +
@@ -239,8 +240,8 @@
           '<td class="text-xs text-muted">' + esc(formatDate(code.created_at)) + '</td>' +
           '<td>' +
           '<div class="actions-cell">' +
-          '<a href="' + pngUrl + '" download="qr-' + esc(code.number) + '-' + esc(code.id) + '.png" class="btn btn-secondary btn-xs">PNG</a>' +
-          '<a href="' + svgUrl + '" download="qr-' + esc(code.number) + '-' + esc(code.id) + '.svg" class="btn btn-secondary btn-xs">SVG</a>' +
+          '<a href="' + pngUrl + '" download="qr-' + esc(numFile) + '.png" class="btn btn-secondary btn-xs">PNG</a>' +
+          '<a href="' + svgUrl + '" download="qr-' + esc(numFile) + '.svg" class="btn btn-secondary btn-xs">SVG</a>' +
           '<button type="button" class="btn btn-danger btn-xs" data-action="delete" data-id="' + esc(code.id) + '">Delete</button>' +
           '</div>' +
           '</td>' +
@@ -350,7 +351,7 @@
           manualIdentifier.value = '';
           manualDestination.value = '';
           showGlobalAlert(
-            'Saved link for ' + formatNumberLabel(data.code.number) + ' (' + data.code.id + ') and locked.',
+            'Saved link for ' + formatNumberLabel(data.code.number) + ' and locked.',
             false
           );
         }
@@ -365,9 +366,7 @@
             title: 'Unlock ' + numLabel + ' to Update Link',
             description:
               numLabel +
-              ' (' +
-              targetCode.id +
-              ') is locked. Re-enter your admin password to unlock, update its link, and re-lock.',
+              ' is locked. Re-enter your admin password to unlock, update its link, and re-lock.',
             confirmText: 'Unlock & Save',
             danger: false,
           });
@@ -478,7 +477,7 @@
         type: 'delete',
         id: id,
         title: 'Delete ' + numLabel + '?',
-        description: 'This permanently deletes ' + numLabel + ' (' + id + '). Re-enter your admin password to confirm.',
+        description: 'This permanently deletes ' + numLabel + '. Re-enter your admin password to confirm.',
         confirmText: 'Delete Permanently',
         danger: true,
       });

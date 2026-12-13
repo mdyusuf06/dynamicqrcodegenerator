@@ -72,7 +72,7 @@ function renderLoginPage({ csrfToken, error = '', next = '/admin' }) {
 </html>`;
 }
 
-function renderAdminActivationPage({ code, qrUrl, csrfToken }) {
+function renderAdminActivationPage({ code, csrfToken }) {
   const numLabel = formatCodeNumber(code.number);
 
   return `<!DOCTYPE html>
@@ -81,7 +81,7 @@ function renderAdminActivationPage({ code, qrUrl, csrfToken }) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="csrf-token" content="${escapeHtml(csrfToken)}" />
-  <title>Activate ${escapeHtml(numLabel)} (${escapeHtml(code.id)}) — Dynamic QR Manager</title>
+  <title>Activate ${escapeHtml(numLabel)} — Dynamic QR Manager</title>
   <link rel="stylesheet" href="/css/styles.css" />
   <script src="/js/theme.js" defer></script>
   <script src="/js/activate.js" defer></script>
@@ -96,8 +96,6 @@ function renderAdminActivationPage({ code, qrUrl, csrfToken }) {
     <div class="activation-header">
       <span class="badge badge-blank">Blank QR Code</span>
       <h1 class="code-number-lg">${escapeHtml(numLabel)}</h1>
-      <p class="mono text-sm">ID: <strong>${escapeHtml(code.id)}</strong></p>
-      <p class="text-muted text-xs mono break-all mt-1">${escapeHtml(qrUrl)}</p>
     </div>
 
     <div id="activationAlert" class="alert hidden" role="alert"></div>
@@ -125,7 +123,7 @@ function renderAdminActivationPage({ code, qrUrl, csrfToken }) {
 
     <div id="activationDone" class="stack-md hidden">
       <div class="alert alert-success">
-        <strong>Saved &amp; Locked!</strong> ${escapeHtml(numLabel)} (${escapeHtml(code.id)}) now redirects scans to:
+        <strong>Saved &amp; Locked!</strong> ${escapeHtml(numLabel)} now redirects scans to:
         <div id="savedDestinationText" class="mono text-xs break-all mt-1"></div>
       </div>
       <div class="btn-row">
@@ -150,14 +148,10 @@ function renderAdminActivationPage({ code, qrUrl, csrfToken }) {
 
 function renderPrintableSheet({ items, filterLabel }) {
   const tilesHtml = items
-    .map(({ code, svg, qrUrl }) => {
-      const numLabel = formatCodeNumber(code.number);
-      const statusText = code.destination ? 'Active' : 'Blank';
+    .map(({ svg }) => {
       return `
       <div class="print-tile">
         <div class="print-qr">${svg}</div>
-        <div class="print-meta">${escapeHtml(statusText)} &middot; ${escapeHtml(numLabel)} &middot; ${escapeHtml(code.id)}</div>
-        <div class="print-url">${escapeHtml(qrUrl)}</div>
       </div>`;
     })
     .join('\n');
