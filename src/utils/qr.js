@@ -24,6 +24,21 @@ function isValidCodeId(id) {
 }
 
 /**
+ * Parses a sequential number from strings like "#001", "001", "1", or 1.
+ * Returns null if not a positive integer.
+ */
+function parseCodeNumber(raw) {
+  if (typeof raw === 'number') {
+    return Number.isInteger(raw) && raw > 0 ? raw : null;
+  }
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/^#/, '');
+  if (!/^\d+$/.test(cleaned)) return null;
+  const num = Number(cleaned);
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
+
+/**
  * Formats sequential number as #001, #012, #100, #1001.
  */
 function formatCodeNumber(num) {
@@ -50,11 +65,41 @@ function isValidHttpUrl(rawUrl) {
 }
 
 /**
- * Builds the permanent short URL encoded inside the QR image.
+ * Normalizes a base URL: prepends https:// if missing a scheme, and strips trailing slashes.
+ */
+function normalizeBaseUrl(rawBaseUrl) {
+  let base = String(rawBaseUrl || '').trim();
+  if (!base) return '';
+  if (!/^https?:\/\//i.test(base)) {
+    base = `https://${base.replace(/^\/+/, '')}`;
+  }
+  return base.replace(/\/+$/, '');
+}
+
+/**
+ * Builds the permanent short URL encoded inside the QR image: https://<host>/q/<id>
  */
 function buildQrUrl(baseUrl, id) {
-  const cleanBase = String(baseUrl || '').replace(/\/+$/, '');
+  const cleanBase = normalizeBaseUrl(baseUrl);
   return `${cleanBase}/q/${id}`;
+}
+
+/**
+ * Restricts post-login redirect targets to safe relative /q/<id> or /admin paths.
+ */
+function sanitizeNextPath(rawNext) {
+  if (typeof rawNext !== 'string') return '/admin';
+  const trimmed = rawNext.trim();
+  if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return '/admin';
+  }
+  if (/^\/q\/[A-Za-z0-9]{8}$/.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed === '/admin' || /^\/admin(\/[A-Za-z0-9_-]+)?$/.test(trimmed)) {
+    return trimmed;
+  }
+  return '/admin';
 }
 
 /**
@@ -72,8 +117,11 @@ function escapeHtml(value) {
 module.exports = {
   generateShortId,
   isValidCodeId,
+  parseCodeNumber,
   formatCodeNumber,
   isValidHttpUrl,
+  normalizeBaseUrl,
   buildQrUrl,
+  sanitizeNextPath,
   escapeHtml,
 };

@@ -6,7 +6,6 @@ const express = require('express');
 const cookieSession = require('cookie-session');
 const helmet = require('helmet');
 const bcrypt = require('bcrypt');
-const QRCode = require('qrcode');
 
 const { loadConfig } = require('./config');
 const { createLazySupabaseClient } = require('./supabase');
@@ -15,9 +14,15 @@ const { createCodesRepo } = require('./db/codesRepo');
 const {
   isValidCodeId,
   isValidHttpUrl,
+  normalizeBaseUrl,
   buildQrUrl,
   formatCodeNumber,
+  sanitizeNextPath,
 } = require('./utils/qr');
+const {
+  generateLabeledQrSvg,
+  generateLabeledQrPng,
+} = require('./utils/qrImage');
 const {
   ensureCsrfToken,
   verifyCsrf,
@@ -76,6 +81,19 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
 
   const { loginLimiter, passwordActionLimiter } = createRateLimiters(rateLimitOptions);
 
+  function getRequestBaseUrl(req) {
+    if (config.baseUrlExplicit && config.baseUrl) {
+      return config.baseUrl;
+    }
+    const host = (req.get('x-forwarded-host') || req.get('host') || '').trim();
+    if (host) {
+      const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+      const proto = req.get('x-forwarded-proto') || (isLocal ? 'http' : 'https');
+      return normalizeBaseUrl(`${proto}://${host}`);
+    }
+    return config.baseUrl;
+  }
+
   // Root route redirects (302) to the admin dashboard
   app.get('/', (req, res) => {
     return res.redirect(302, '/admin');
@@ -130,10 +148,10 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       }
 
       // Blank QR code:
-      // Show activation form ONLY if an admin session is active
+      // If logged in, show the set-link form directly; otherwise redirect to /login?next=/q/<id>
       if (req.session && req.session.isAdmin === true) {
         const csrfToken = ensureCsrfToken(req);
-        const qrUrl = buildQrUrl(config.baseUrl, code.id);
+        const qrUrl = buildQrUrl(getRequestBaseUrl(req), code.id);
         return res.status(200).send(
           renderAdminActivationPage({
             code,
@@ -143,14 +161,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         );
       }
 
-      // Non-admin scanning a blank QR code -> neutral page, zero admin leaks
-      return res.status(200).send(
-        renderNeutralMessagePage({
-          title: 'QR Code Not Activated',
-          heading: 'Not Activated',
-          message: 'This QR code is not activated yet.',
-        })
-      );
+      return res.redirect(302, `/login?next=${encodeURIComponent(`/q/${code.id}`)}`);
     } catch (err) {
       return next(err);
     }
@@ -160,16 +171,21 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
   // Admin Authentication (/login, /logout)
   // ---------------------------------------------------------------------------
   app.get('/login', (req, res) => {
+    const safeNext = sanitizeNextPath(req.query && req.query.next);
     if (req.session && req.session.isAdmin === true) {
-      return res.redirect('/admin');
+      return res.redirect(302, safeNext);
     }
     const csrfToken = ensureCsrfToken(req);
-    return res.status(200).send(renderLoginPage({ csrfToken }));
+    return res.status(200).send(renderLoginPage({ csrfToken, next: safeNext }));
   });
 
   app.post('/login', loginLimiter, verifyCsrf, async (req, res, next) => {
     try {
       const password = req.body && typeof req.body.password === 'string' ? req.body.password : '';
+      const rawNext =
+        (req.body && typeof req.body.next === 'string' ? req.body.next : '') ||
+        (req.query && typeof req.query.next === 'string' ? req.query.next : '');
+      const safeNext = sanitizeNextPath(rawNext);
       const acceptsJson =
         (req.get('accept') || '').includes('application/json') || req.is('application/json');
 
@@ -178,7 +194,9 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         if (acceptsJson) {
           return res.status(400).json({ error: 'Password is required.' });
         }
-        return res.status(400).send(renderLoginPage({ csrfToken, error: 'Password is required.' }));
+        return res
+          .status(400)
+          .send(renderLoginPage({ csrfToken, error: 'Password is required.', next: safeNext }));
       }
 
       if (!config.adminPasswordHash) {
@@ -187,7 +205,11 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
           return res.status(503).json({ error: 'Server authentication is not configured.' });
         }
         return res.status(503).send(
-          renderLoginPage({ csrfToken, error: 'Server authentication is not configured.' })
+          renderLoginPage({
+            csrfToken,
+            error: 'Server authentication is not configured.',
+            next: safeNext,
+          })
         );
       }
 
@@ -197,7 +219,9 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         if (acceptsJson) {
           return res.status(401).json({ error: 'Invalid password.' });
         }
-        return res.status(401).send(renderLoginPage({ csrfToken, error: 'Invalid password.' }));
+        return res
+          .status(401)
+          .send(renderLoginPage({ csrfToken, error: 'Invalid password.', next: safeNext }));
       }
 
       // Replace session payload cleanly (rotates CSRF token and prevents fixation)
@@ -207,9 +231,9 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       };
 
       if (acceptsJson) {
-        return res.status(200).json({ ok: true });
+        return res.status(200).json({ ok: true, next: safeNext });
       }
-      return res.redirect('/admin');
+      return res.redirect(302, safeNext);
     } catch (err) {
       return next(err);
     }
@@ -241,18 +265,17 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return true;
       });
 
-      const items = await Promise.all(
-        filtered.map(async (code) => {
-          const qrUrl = buildQrUrl(config.baseUrl, code.id);
-          const svg = await QRCode.toString(qrUrl, {
-            type: 'svg',
-            margin: 1,
-            width: 160,
-            errorCorrectionLevel: 'M',
-          });
-          return { code, svg, qrUrl };
-        })
-      );
+      const reqBase = getRequestBaseUrl(req);
+      const items = filtered.map((code) => {
+        const qrUrl = buildQrUrl(reqBase, code.id);
+        const svg = generateLabeledQrSvg({
+          qrUrl,
+          number: code.number,
+          id: code.id,
+          width: 220,
+        });
+        return { code, svg, qrUrl };
+      });
 
       const filterLabel =
         filter === 'blank'
@@ -278,10 +301,11 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
 
   app.get('/admin/api/codes', requireAdminApi, async (req, res, next) => {
     try {
+      const reqBase = getRequestBaseUrl(req);
       const codes = await codesRepo.listCodes();
       const enriched = codes.map((code) => ({
         ...code,
-        qrUrl: buildQrUrl(config.baseUrl, code.id),
+        qrUrl: buildQrUrl(reqBase, code.id),
       }));
       return res.status(200).json({ codes: enriched });
     } catch (err) {
@@ -296,13 +320,67 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(400).json({ error: 'Count must be a whole number between 1 and 100.' });
       }
 
+      const reqBase = getRequestBaseUrl(req);
       const created = await codesRepo.createBlankCodes(count);
       const enriched = created.map((code) => ({
         ...code,
-        qrUrl: buildQrUrl(config.baseUrl, code.id),
+        qrUrl: buildQrUrl(reqBase, code.id),
       }));
 
       return res.status(201).json({ codes: enriched });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // Set link manually by number (#001 / 1) or short ID
+  app.post('/admin/api/codes/set-by-identifier', requireAdminApi, verifyCsrf, async (req, res, next) => {
+    try {
+      const identifier =
+        req.body && typeof req.body.identifier === 'string' ? req.body.identifier.trim() : '';
+      const destination =
+        req.body && typeof req.body.destination === 'string' ? req.body.destination.trim() : '';
+
+      if (!identifier) {
+        return res.status(400).json({ error: 'Code number or ID is required.' });
+      }
+      if (!isValidHttpUrl(destination)) {
+        return res.status(400).json({ error: 'Destination must be a valid http:// or https:// URL.' });
+      }
+
+      const existing = await codesRepo.findCodeByIdentifier(identifier);
+      if (!existing) {
+        return res.status(404).json({ error: 'No QR code found for that number or ID.' });
+      }
+
+      const reqBase = getRequestBaseUrl(req);
+      const qrUrl = buildQrUrl(reqBase, existing.id);
+
+      if (existing.locked) {
+        return res.status(409).json({
+          error: `Code ${formatCodeNumber(existing.number)} (${existing.id}) is locked. Unlock it with your admin password before changing its link.`,
+          locked: true,
+          code: { ...existing, qrUrl },
+        });
+      }
+
+      const updated = existing.destination
+        ? await codesRepo.updateUnlockedDestination(existing.id, destination)
+        : await codesRepo.setInitialDestination(existing.id, destination);
+
+      if (!updated) {
+        return res.status(409).json({
+          error: `Code ${formatCodeNumber(existing.number)} (${existing.id}) is locked. Unlock it first.`,
+          locked: true,
+        });
+      }
+
+      return res.status(200).json({
+        code: {
+          ...updated,
+          qrUrl,
+        },
+      });
     } catch (err) {
       return next(err);
     }
@@ -319,12 +397,12 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(404).json({ error: 'QR code not found.' });
       }
 
-      const qrUrl = buildQrUrl(config.baseUrl, code.id);
-      const pngBuffer = await QRCode.toBuffer(qrUrl, {
-        type: 'png',
+      const qrUrl = buildQrUrl(getRequestBaseUrl(req), code.id);
+      const pngBuffer = await generateLabeledQrPng({
+        qrUrl,
+        number: code.number,
+        id: code.id,
         width: 512,
-        margin: 2,
-        errorCorrectionLevel: 'M',
       });
 
       const numPart = formatCodeNumber(code.number).replace('#', '');
@@ -347,12 +425,12 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(404).json({ error: 'QR code not found.' });
       }
 
-      const qrUrl = buildQrUrl(config.baseUrl, code.id);
-      const svg = await QRCode.toString(qrUrl, {
-        type: 'svg',
-        width: 512,
-        margin: 2,
-        errorCorrectionLevel: 'M',
+      const qrUrl = buildQrUrl(getRequestBaseUrl(req), code.id);
+      const svg = generateLabeledQrSvg({
+        qrUrl,
+        number: code.number,
+        id: code.id,
+        width: 400,
       });
 
       const numPart = formatCodeNumber(code.number).replace('#', '');
@@ -393,7 +471,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       return res.status(200).json({
         code: {
           ...updated,
-          qrUrl: buildQrUrl(config.baseUrl, updated.id),
+          qrUrl: buildQrUrl(getRequestBaseUrl(req), updated.id),
         },
       });
     } catch (err) {
@@ -436,7 +514,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(200).json({
           code: {
             ...updated,
-            qrUrl: buildQrUrl(config.baseUrl, updated.id),
+            qrUrl: buildQrUrl(getRequestBaseUrl(req), updated.id),
           },
         });
       } catch (err) {
@@ -461,7 +539,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       return res.status(200).json({
         code: {
           ...updated,
-          qrUrl: buildQrUrl(config.baseUrl, updated.id),
+          qrUrl: buildQrUrl(getRequestBaseUrl(req), updated.id),
         },
       });
     } catch (err) {
@@ -498,7 +576,7 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       return res.status(200).json({
         code: {
           ...updated,
-          qrUrl: buildQrUrl(config.baseUrl, updated.id),
+          qrUrl: buildQrUrl(getRequestBaseUrl(req), updated.id),
         },
       });
     } catch (err) {

@@ -464,6 +464,24 @@ a:hover {
   gap: 0.6rem;
 }
 
+.manual-set-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 1 1 420px;
+  justify-content: flex-end;
+}
+
+.input-identifier {
+  width: 150px;
+}
+
+.input-url {
+  flex: 1 1 240px;
+  min-width: 200px;
+}
+
 .controls-bar {
   display: flex;
   flex-wrap: wrap;
@@ -571,8 +589,8 @@ a:hover {
 }
 
 .qr-thumb {
-  width: 56px;
-  height: 56px;
+  width: 64px;
+  height: auto;
   border-radius: 8px;
   background: #ffffff;
   padding: 4px;
@@ -643,8 +661,8 @@ a:hover {
 }
 
 .qr-thumb-lg {
-  width: 80px;
-  height: 80px;
+  width: 90px;
+  height: auto;
   border-radius: 8px;
   background: #ffffff;
   padding: 4px;
@@ -720,8 +738,8 @@ a:hover {
 }
 
 .print-qr svg {
-  width: 140px;
-  height: 140px;
+  width: 160px;
+  height: auto;
   display: block;
   margin: 0 auto;
 }

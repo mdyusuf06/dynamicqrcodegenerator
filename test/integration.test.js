@@ -1,9 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const sharp = require('sharp');
 
 const { loadConfig } = require('../src/config');
 const { createCodesRepo } = require('../src/db/codesRepo');
+const { buildQrUrl, normalizeBaseUrl, sanitizeNextPath } = require('../src/utils/qr');
 const appModule = require('../src/app');
 const createApp = appModule.createApp;
 
@@ -355,19 +357,40 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
   }
 
   const code1 = codes[0];
+  const code2 = codes[1];
 
-  // 8. Public scan of blank QR code shows neutral message (zero admin leaks)
+  // 8. Unauthenticated scan of blank QR code redirects to /login?next=/q/<id>; post-login redirects back to /q/<id>
   {
-    const res = await fetch(`${baseUrl}/q/${code1.id}`);
-    assert.equal(res.status, 200);
-    const html = await res.text();
-    assert.ok(html.includes('This QR code is not activated yet.'));
-    assert.ok(!html.includes('/admin'));
-    assert.ok(!html.includes('/login'));
-    assert.ok(!html.includes('Save'));
+    const res = await fetch(`${baseUrl}/q/${code1.id}`, { redirect: 'manual' });
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), `/login?next=${encodeURIComponent(`/q/${code1.id}`)}`);
+
+    const scanLoginJar = new CookieJar();
+    const loginPageRes = await fetch(`${baseUrl}/login?next=${encodeURIComponent(`/q/${code1.id}`)}`);
+    assert.equal(loginPageRes.status, 200);
+    scanLoginJar.capture(loginPageRes);
+    const loginPageHtml = await loginPageRes.text();
+    const nextCsrf = loginPageHtml.match(/name="csrf-token" content="([^"]+)"/)[1];
+    assert.ok(loginPageHtml.includes(`value="/q/${code1.id}"`));
+
+    const loginPostRes = await fetch(`${baseUrl}/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Cookie: scanLoginJar.header(),
+      },
+      body: new URLSearchParams({
+        _csrf: nextCsrf,
+        next: `/q/${code1.id}`,
+        password: 'TestAdminPassword!99',
+      }).toString(),
+      redirect: 'manual',
+    });
+    assert.equal(loginPostRes.status, 302);
+    assert.equal(loginPostRes.headers.get('location'), `/q/${code1.id}`);
   }
 
-  // 9. Admin scan of blank QR code shows activation form with #001, Save, and Cancel
+  // 9. Admin scan of blank QR code shows set-link form with #001, short ID, Save, and Cancel
   {
     const res = await fetch(`${baseUrl}/q/${code1.id}`, {
       headers: { Cookie: adminJar.header() },
@@ -375,6 +398,7 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.ok(html.includes('#001'));
+    assert.ok(html.includes(code1.id));
     assert.ok(html.includes('Save'));
     assert.ok(html.includes('Cancel'));
   }
@@ -486,7 +510,7 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.equal(scan3.headers.get('location'), 'https://example.com/updated');
   }
 
-  // 15. Download PNG, SVG, and Printable Sheet
+  // 15. Download labeled PNG (via sharp), labeled SVG (<text>), and Printable Sheet
   {
     const pngRes = await fetch(`${baseUrl}/admin/api/codes/${code1.id}/qr.png`, {
       headers: { Cookie: adminJar.header() },
@@ -495,6 +519,15 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.equal(pngRes.headers.get('content-type'), 'image/png');
     const pngBuf = Buffer.from(await pngRes.arrayBuffer());
     assert.deepEqual(pngBuf.subarray(0, 4), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const meta = await sharp(pngBuf).metadata();
+    assert.equal(meta.width, 512);
+    assert.ok(meta.height > 512, 'PNG height must include bottom label strip');
+    // Verify label strip contains non-white rendered text pixels
+    const labelPixels = await sharp(pngBuf)
+      .extract({ left: 0, top: 512, width: 512, height: meta.height - 512 })
+      .raw()
+      .toBuffer();
+    assert.ok(labelPixels.some((b) => b < 100), 'PNG label strip must contain dark text pixels');
 
     const svgRes = await fetch(`${baseUrl}/admin/api/codes/${code1.id}/qr.svg`, {
       headers: { Cookie: adminJar.header() },
@@ -502,6 +535,9 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.equal(svgRes.status, 200);
     const svgText = await svgRes.text();
     assert.ok(svgText.includes('<svg'));
+    assert.ok(svgText.includes('<text'));
+    assert.ok(svgText.includes('#001'));
+    assert.ok(svgText.includes(code1.id));
 
     const printRes = await fetch(`${baseUrl}/admin/print`, {
       headers: { Cookie: adminJar.header() },
@@ -509,7 +545,40 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.equal(printRes.status, 200);
     const printHtml = await printRes.text();
     assert.ok(printHtml.includes('#001'));
+    assert.ok(printHtml.includes(code1.id));
     assert.ok(printHtml.includes('<svg'));
+    assert.ok(printHtml.includes('<text'));
+  }
+
+  // 15b. Set link manually by number (#002) or ID, and enforce lock on subsequent overwrite
+  {
+    const setByNumRes = await fetch(`${baseUrl}/admin/api/codes/set-by-identifier`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ identifier: '#002', destination: 'https://example.com/two' }),
+    });
+    assert.equal(setByNumRes.status, 200);
+    const setBody = await setByNumRes.json();
+    assert.equal(setBody.code.id, code2.id);
+    assert.equal(setBody.code.destination, 'https://example.com/two');
+    assert.equal(setBody.code.locked, true);
+
+    const lockedOverwrite = await fetch(`${baseUrl}/admin/api/codes/set-by-identifier`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ identifier: code2.id, destination: 'https://example.com/other' }),
+    });
+    assert.equal(lockedOverwrite.status, 409);
+    const lockedBody = await lockedOverwrite.json();
+    assert.equal(lockedBody.locked, true);
   }
 
   // 16. Delete code requires admin password and returns 404 on subsequent scan
@@ -630,6 +699,15 @@ test('Vercel entrypoint & config handle SUPABASE_SECRET_KEY, fallback, and missi
 
   const loginRes = await fetch(`http://127.0.0.1:${port}/login`);
   assert.equal(loginRes.status, 200);
+
+  // Verify URL normalization & next-path sanitization
+  assert.equal(normalizeBaseUrl('dynamicqrcodegenerator-kohl.vercel.app/'), 'https://dynamicqrcodegenerator-kohl.vercel.app');
+  assert.equal(buildQrUrl('example.com/', 'AbCd1234'), 'https://example.com/q/AbCd1234');
+  assert.equal(sanitizeNextPath('/q/AbCd1234'), '/q/AbCd1234');
+  assert.equal(sanitizeNextPath('/admin'), '/admin');
+  assert.equal(sanitizeNextPath('https://evil.com'), '/admin');
+  assert.equal(sanitizeNextPath('//evil.com'), '/admin');
+  assert.equal(sanitizeNextPath('/other/path'), '/admin');
 
   // Verify src/app.js exports the Express app function directly (not { app })
   const exportedApp = require('../src/app');

@@ -1,4 +1,4 @@
-const { generateShortId } = require('../utils/qr');
+const { generateShortId, isValidCodeId, parseCodeNumber } = require('../utils/qr');
 
 /**
  * Data access layer for public.codes using @supabase/supabase-js.
@@ -45,6 +45,33 @@ function createCodesRepo(supabaseOrProvider) {
       throw new Error('Failed to fetch QR code.');
     }
     return data || null;
+  }
+
+  async function getCodeByNumber(number) {
+    const db = requireDb();
+    const { data, error } = await db
+      .from('codes')
+      .select('id, number, destination, locked, scan_count, created_at, updated_at')
+      .eq('number', number)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error('Failed to fetch QR code.');
+    }
+    return data || null;
+  }
+
+  async function findCodeByIdentifier(identifier) {
+    const trimmed = String(identifier || '').trim();
+    if (!trimmed) return null;
+    if (isValidCodeId(trimmed)) {
+      return getCodeById(trimmed);
+    }
+    const num = parseCodeNumber(trimmed);
+    if (num !== null) {
+      return getCodeByNumber(num);
+    }
+    return null;
   }
 
   async function createBlankCodes(count) {
@@ -180,6 +207,8 @@ function createCodesRepo(supabaseOrProvider) {
   return {
     listCodes,
     getCodeById,
+    getCodeByNumber,
+    findCodeByIdentifier,
     createBlankCodes,
     setInitialDestination,
     unlockCode,

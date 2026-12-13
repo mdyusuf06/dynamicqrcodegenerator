@@ -11,6 +11,10 @@
   const generateForm = document.getElementById('generateForm');
   const generateCount = document.getElementById('generateCount');
   const generateBtn = document.getElementById('generateBtn');
+  const manualSetForm = document.getElementById('manualSetForm');
+  const manualIdentifier = document.getElementById('manualIdentifier');
+  const manualDestination = document.getElementById('manualDestination');
+  const manualSetBtn = document.getElementById('manualSetBtn');
   const searchInput = document.getElementById('searchInput');
   const viewTableBtn = document.getElementById('viewTableBtn');
   const viewGridBtn = document.getElementById('viewGridBtn');
@@ -66,7 +70,10 @@
       return {};
     });
     if (!res.ok) {
-      throw new Error(data.error || 'Request failed');
+      const error = new Error(data.error || 'Request failed');
+      error.status = res.status;
+      error.data = data;
+      throw error;
     }
     return data;
   }
@@ -318,6 +325,62 @@
     }
   });
 
+  if (manualSetForm) {
+    manualSetForm.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const identifier = manualIdentifier.value.trim();
+      const destination = manualDestination.value.trim();
+      if (!identifier || !destination) return;
+
+      manualSetBtn.disabled = true;
+      manualSetBtn.textContent = 'Saving...';
+      try {
+        const data = await apiFetch('/admin/api/codes/set-by-identifier', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifier: identifier, destination: destination }),
+        });
+
+        if (data && data.code) {
+          allCodes = allCodes.map(function (c) {
+            return c.id === data.code.id ? data.code : c;
+          });
+          updateStats();
+          renderCodes();
+          manualIdentifier.value = '';
+          manualDestination.value = '';
+          showGlobalAlert(
+            'Saved link for ' + formatNumberLabel(data.code.number) + ' (' + data.code.id + ') and locked.',
+            false
+          );
+        }
+      } catch (err) {
+        if (err.status === 409 && err.data && err.data.locked && err.data.code) {
+          const targetCode = err.data.code;
+          const numLabel = formatNumberLabel(targetCode.number);
+          openPasswordModal({
+            type: 'unlock-and-set',
+            id: targetCode.id,
+            pendingDestination: destination,
+            title: 'Unlock ' + numLabel + ' to Update Link',
+            description:
+              numLabel +
+              ' (' +
+              targetCode.id +
+              ') is locked. Re-enter your admin password to unlock, update its link, and re-lock.',
+            confirmText: 'Unlock & Save',
+            danger: false,
+          });
+        } else {
+          showGlobalAlert(err.message, true);
+        }
+      } finally {
+        manualSetBtn.disabled = false;
+        manualSetBtn.textContent = 'Set Link';
+      }
+    });
+  }
+
   searchInput.addEventListener('input', function () {
     searchQuery = searchInput.value;
     renderCodes();
@@ -471,6 +534,31 @@
         closePasswordModal();
         renderCodes();
         showGlobalAlert('Code unlocked. Save your changes to re-lock it.', false);
+      } else if (pendingModalAction.type === 'unlock-and-set') {
+        await apiFetch('/admin/api/codes/' + encodeURIComponent(id) + '/unlock', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: password }),
+        });
+        const updatedData = await apiFetch(
+          '/admin/api/codes/' + encodeURIComponent(id) + '/destination',
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ destination: pendingModalAction.pendingDestination }),
+          }
+        );
+        if (updatedData && updatedData.code) {
+          allCodes = allCodes.map(function (c) {
+            return c.id === id ? updatedData.code : c;
+          });
+        }
+        closePasswordModal();
+        updateStats();
+        renderCodes();
+        if (manualIdentifier) manualIdentifier.value = '';
+        if (manualDestination) manualDestination.value = '';
+        showGlobalAlert('Link updated and code re-locked.', false);
       } else if (pendingModalAction.type === 'delete') {
         await apiFetch('/admin/api/codes/' + encodeURIComponent(id), {
           method: 'DELETE',

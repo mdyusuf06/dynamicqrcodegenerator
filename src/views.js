@@ -20,7 +20,7 @@ function renderNeutralMessagePage({ title, heading, message }) {
 </html>`;
 }
 
-function renderLoginPage({ csrfToken, error = '' }) {
+function renderLoginPage({ csrfToken, error = '', next = '/admin' }) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -51,6 +51,7 @@ function renderLoginPage({ csrfToken, error = '' }) {
 
     <form id="loginForm" method="POST" action="/login" class="stack-md">
       <input type="hidden" name="_csrf" value="${escapeHtml(csrfToken)}" />
+      <input type="hidden" name="next" value="${escapeHtml(next)}" />
       <div class="field">
         <label for="passwordInput" class="label">Password</label>
         <input
@@ -80,7 +81,7 @@ function renderAdminActivationPage({ code, qrUrl, csrfToken }) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="csrf-token" content="${escapeHtml(csrfToken)}" />
-  <title>Activate ${escapeHtml(numLabel)} — Dynamic QR Manager</title>
+  <title>Activate ${escapeHtml(numLabel)} (${escapeHtml(code.id)}) — Dynamic QR Manager</title>
   <link rel="stylesheet" href="/css/styles.css" />
   <script src="/js/theme.js" defer></script>
   <script src="/js/activate.js" defer></script>
@@ -95,7 +96,8 @@ function renderAdminActivationPage({ code, qrUrl, csrfToken }) {
     <div class="activation-header">
       <span class="badge badge-blank">Blank QR Code</span>
       <h1 class="code-number-lg">${escapeHtml(numLabel)}</h1>
-      <p class="text-muted text-xs mono break-all">${escapeHtml(qrUrl)}</p>
+      <p class="mono text-sm">ID: <strong>${escapeHtml(code.id)}</strong></p>
+      <p class="text-muted text-xs mono break-all mt-1">${escapeHtml(qrUrl)}</p>
     </div>
 
     <div id="activationAlert" class="alert hidden" role="alert"></div>
@@ -123,7 +125,7 @@ function renderAdminActivationPage({ code, qrUrl, csrfToken }) {
 
     <div id="activationDone" class="stack-md hidden">
       <div class="alert alert-success">
-        <strong>Saved &amp; Locked!</strong> ${escapeHtml(numLabel)} now redirects scans to:
+        <strong>Saved &amp; Locked!</strong> ${escapeHtml(numLabel)} (${escapeHtml(code.id)}) now redirects scans to:
         <div id="savedDestinationText" class="mono text-xs break-all mt-1"></div>
       </div>
       <div class="btn-row">
@@ -154,8 +156,7 @@ function renderPrintableSheet({ items, filterLabel }) {
       return `
       <div class="print-tile">
         <div class="print-qr">${svg}</div>
-        <div class="print-label">${escapeHtml(numLabel)}</div>
-        <div class="print-meta">${escapeHtml(statusText)} &middot; ${escapeHtml(code.id)}</div>
+        <div class="print-meta">${escapeHtml(statusText)} &middot; ${escapeHtml(numLabel)} &middot; ${escapeHtml(code.id)}</div>
         <div class="print-url">${escapeHtml(qrUrl)}</div>
       </div>`;
     })

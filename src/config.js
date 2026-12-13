@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
+const { normalizeBaseUrl } = require('./utils/qr');
 
 const BCRYPT_HASH_REGEX = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
 
@@ -14,10 +15,13 @@ function loadConfig(overrides = {}) {
   const nodeEnv = env.NODE_ENV || 'development';
   const isVercel = Boolean(env.VERCEL);
 
-  let baseUrl = String(env.BASE_URL || '').trim().replace(/\/+$/, '');
+  const rawBaseUrl = String(env.BASE_URL || '').trim();
+  const baseUrlExplicit = Boolean(rawBaseUrl);
+
+  let baseUrl = normalizeBaseUrl(rawBaseUrl);
   if (!baseUrl) {
     if (env.VERCEL_URL) {
-      baseUrl = `https://${String(env.VERCEL_URL).trim().replace(/\/+$/, '')}`;
+      baseUrl = normalizeBaseUrl(env.VERCEL_URL);
     } else {
       baseUrl = `http://localhost:${port}`;
       if (isVercel || nodeEnv === 'production') {
@@ -55,7 +59,6 @@ function loadConfig(overrides = {}) {
     );
   }
 
-  // Accept either a pre-hashed bcrypt string or hash plaintext once at startup
   let adminPasswordHash = null;
   if (adminPasswordRaw) {
     adminPasswordHash = BCRYPT_HASH_REGEX.test(adminPasswordRaw)
@@ -77,6 +80,7 @@ function loadConfig(overrides = {}) {
     nodeEnv,
     isVercel,
     baseUrl,
+    baseUrlExplicit,
     sessionSecret,
     adminPasswordHash,
     supabaseUrl,
