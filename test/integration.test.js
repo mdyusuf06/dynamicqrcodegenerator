@@ -1,0 +1,571 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+
+const { loadConfig } = require('../src/config');
+const { createCodesRepo } = require('../src/db/codesRepo');
+const { createApp } = require('../src/app');
+
+/**
+ * In-memory Supabase client stub that faithfully mirrors Postgres + PostgREST
+ * behavior for `public.codes` and `increment_scan` RPC so `createCodesRepo`
+ * and all Express routes can be verified end-to-end without live credentials.
+ */
+function createMockSupabase() {
+  let seq = 0;
+  const rows = [];
+
+  function clone(row) {
+    return row ? { ...row } : null;
+  }
+
+  class QueryBuilder {
+    constructor(table) {
+      this.table = table;
+      this.op = null;
+      this.payload = null;
+      this.filters = [];
+      this.orderBy = null;
+      this.wantsSingle = false;
+      this.wantsSelect = false;
+    }
+
+    select() {
+      if (!this.op) this.op = 'select';
+      this.wantsSelect = true;
+      return this;
+    }
+
+    insert(items) {
+      this.op = 'insert';
+      this.payload = Array.isArray(items) ? items : [items];
+      return this;
+    }
+
+    update(patch) {
+      this.op = 'update';
+      this.payload = patch;
+      return this;
+    }
+
+    delete() {
+      this.op = 'delete';
+      return this;
+    }
+
+    eq(col, val) {
+      this.filters.push((r) => r[col] === val);
+      return this;
+    }
+
+    is(col, val) {
+      this.filters.push((r) => r[col] === val);
+      return this;
+    }
+
+    order(col, { ascending = true } = {}) {
+      this.orderBy = { col, ascending };
+      return this;
+    }
+
+    maybeSingle() {
+      this.wantsSingle = true;
+      return this.execute();
+    }
+
+    then(resolve, reject) {
+      return this.execute().then(resolve, reject);
+    }
+
+    async execute() {
+      if (this.table !== 'codes') {
+        return { data: null, error: { message: 'Unknown table' } };
+      }
+
+      if (this.op === 'insert') {
+        const inserted = [];
+        for (const item of this.payload) {
+          if (rows.some((r) => r.id === item.id)) {
+            return { data: null, error: { code: '23505', message: 'duplicate key value' } };
+          }
+          seq += 1;
+          const now = new Date().toISOString();
+          const record = {
+            id: item.id,
+            number: seq,
+            destination: item.destination ?? null,
+            locked: Boolean(item.locked),
+            scan_count: Number(item.scan_count ?? 0),
+            created_at: now,
+            updated_at: now,
+          };
+          rows.push(record);
+          inserted.push(clone(record));
+        }
+        return { data: this.wantsSingle ? inserted[0] || null : inserted, error: null };
+      }
+
+      const matches = rows.filter((r) => this.filters.every((fn) => fn(r)));
+
+      if (this.op === 'select') {
+        const result = matches.map(clone);
+        if (this.orderBy) {
+          const { col, ascending } = this.orderBy;
+          result.sort((a, b) => (ascending ? a[col] - b[col] : b[col] - a[col]));
+        }
+        return { data: this.wantsSingle ? result[0] || null : result, error: null };
+      }
+
+      if (this.op === 'update') {
+        const updated = [];
+        for (const row of matches) {
+          Object.assign(row, this.payload, { updated_at: new Date().toISOString() });
+          updated.push(clone(row));
+        }
+        return { data: this.wantsSingle ? updated[0] || null : updated, error: null };
+      }
+
+      if (this.op === 'delete') {
+        const deleted = [];
+        for (let i = rows.length - 1; i >= 0; i--) {
+          if (matches.includes(rows[i])) {
+            deleted.push(clone(rows[i]));
+            rows.splice(i, 1);
+          }
+        }
+        return { data: this.wantsSingle ? deleted[0] || null : deleted, error: null };
+      }
+
+      return { data: null, error: null };
+    }
+  }
+
+  return {
+    from(table) {
+      return new QueryBuilder(table);
+    },
+    async rpc(fnName, args) {
+      if (fnName === 'increment_scan') {
+        const target = rows.find((r) => r.id === args.code_id);
+        if (!target) return { data: null, error: null };
+        target.scan_count += 1;
+        return { data: target.scan_count, error: null };
+      }
+      return { data: null, error: { message: 'Unknown RPC' } };
+    },
+  };
+}
+
+class CookieJar {
+  constructor() {
+    this.cookies = new Map();
+  }
+
+  capture(res) {
+    const setCookies = typeof res.headers.getSetCookie === 'function'
+      ? res.headers.getSetCookie()
+      : [];
+    for (const raw of setCookies) {
+      const [pair] = raw.split(';');
+      const eqIdx = pair.indexOf('=');
+      if (eqIdx > 0) {
+        const name = pair.slice(0, eqIdx).trim();
+        const val = pair.slice(eqIdx + 1).trim();
+        this.cookies.set(name, val);
+      }
+    }
+  }
+
+  header() {
+    return Array.from(this.cookies.entries())
+      .map(([k, v]) => `${k}=${v}`)
+      .join('; ');
+  }
+}
+
+async function startTestServer(rateLimitOptions = {}) {
+  const config = loadConfig({
+    PORT: '0',
+    NODE_ENV: 'test',
+    BASE_URL: 'https://qr.example.com',
+    ADMIN_PASSWORD: 'TestAdminPassword!99',
+    SESSION_SECRET: 'test-session-secret-0123456789abcdef',
+    SUPABASE_URL: 'https://fdpqmggzgbnmajllyvhe.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+    COOKIE_SECURE: 'false',
+  });
+
+  const mockSupabase = createMockSupabase();
+  const codesRepo = createCodesRepo(mockSupabase);
+  const app = createApp({ config, codesRepo, rateLimitOptions });
+
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  return { server, baseUrl };
+}
+
+test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, unlock, redirect, delete)', async (t) => {
+  const { server, baseUrl } = await startTestServer();
+  t.after(() => server.close());
+
+  const adminJar = new CookieJar();
+
+  // 1. GET / redirects 302 to /admin; unauthenticated /admin redirects to /login; unknown routes return plain 404
+  {
+    const rootRes = await fetch(`${baseUrl}/`, { redirect: 'manual' });
+    assert.equal(rootRes.status, 302);
+    assert.equal(rootRes.headers.get('location'), '/admin');
+
+    const res = await fetch(`${baseUrl}/admin`, { redirect: 'manual' });
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), '/login');
+
+    const unknownRes = await fetch(`${baseUrl}/does-not-exist`);
+    assert.equal(unknownRes.status, 404);
+    const unknownText = await unknownRes.text();
+    assert.equal(unknownText, '404 Not Found');
+    assert.ok(!unknownText.includes('Generate blank QR codes'));
+
+    const apiRes = await fetch(`${baseUrl}/admin/api/codes`);
+    assert.equal(apiRes.status, 401);
+  }
+
+  // 2. Fetch /login to get CSRF token & session cookie
+  let loginCsrf = '';
+  {
+    const res = await fetch(`${baseUrl}/login`);
+    assert.equal(res.status, 200);
+    adminJar.capture(res);
+    const html = await res.text();
+    const match = html.match(/name="csrf-token" content="([^"]+)"/);
+    assert.ok(match, 'Login page must include CSRF meta token');
+    loginCsrf = match[1];
+  }
+
+  // 3. Reject missing CSRF on POST /login
+  {
+    const res = await fetch(`${baseUrl}/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Cookie: adminJar.header(),
+      },
+      body: JSON.stringify({ password: 'TestAdminPassword!99' }),
+    });
+    assert.equal(res.status, 403);
+  }
+
+  // 4. Reject invalid password on POST /login
+  {
+    const res = await fetch(`${baseUrl}/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': loginCsrf,
+      },
+      body: JSON.stringify({ password: 'wrong-password' }),
+    });
+    assert.equal(res.status, 401);
+  }
+
+  // 5. Login succeeds & verifies session cookie flags
+  {
+    const res = await fetch(`${baseUrl}/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': loginCsrf,
+      },
+      body: JSON.stringify({ password: 'TestAdminPassword!99' }),
+    });
+    assert.equal(res.status, 200);
+    const setCookies = res.headers.getSetCookie();
+    assert.ok(setCookies.some((c) => c.includes('HttpOnly') && c.includes('SameSite=Strict')));
+    adminJar.capture(res);
+  }
+
+  // 5b. Verify authenticated / and /admin render the dashboard HTML with Generate blank QR codes
+  {
+    const rootAuthed = await fetch(`${baseUrl}/`, {
+      headers: { Cookie: adminJar.header() },
+      redirect: 'manual',
+    });
+    assert.equal(rootAuthed.status, 302);
+    assert.equal(rootAuthed.headers.get('location'), '/admin');
+
+    const dashRes = await fetch(`${baseUrl}/admin`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(dashRes.status, 200);
+    const dashHtml = await dashRes.text();
+    assert.ok(dashHtml.includes('Generate blank QR codes'));
+  }
+
+  // 6. Get fresh CSRF token after session regeneration
+  let csrfToken = '';
+  {
+    const res = await fetch(`${baseUrl}/admin/api/csrf`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    csrfToken = body.csrfToken;
+    assert.ok(csrfToken.length >= 32);
+  }
+
+  // 7. Generate 3 blank QR codes in a single batch
+  let codes = [];
+  {
+    const res = await fetch(`${baseUrl}/admin/api/codes/generate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ count: 3 }),
+    });
+    assert.equal(res.status, 201);
+    const body = await res.json();
+    codes = body.codes;
+    assert.equal(codes.length, 3);
+    assert.equal(codes[0].number, 1);
+    assert.equal(codes[1].number, 2);
+    assert.equal(codes[2].number, 3);
+    assert.match(codes[0].id, /^[A-Za-z0-9]{8}$/);
+    assert.equal(codes[0].destination, null);
+    assert.equal(codes[0].locked, false);
+    assert.equal(codes[0].qrUrl, `https://qr.example.com/q/${codes[0].id}`);
+  }
+
+  const code1 = codes[0];
+
+  // 8. Public scan of blank QR code shows neutral message (zero admin leaks)
+  {
+    const res = await fetch(`${baseUrl}/q/${code1.id}`);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.ok(html.includes('This QR code is not activated yet.'));
+    assert.ok(!html.includes('/admin'));
+    assert.ok(!html.includes('/login'));
+    assert.ok(!html.includes('Save'));
+  }
+
+  // 9. Admin scan of blank QR code shows activation form with #001, Save, and Cancel
+  {
+    const res = await fetch(`${baseUrl}/q/${code1.id}`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.ok(html.includes('#001'));
+    assert.ok(html.includes('Save'));
+    assert.ok(html.includes('Cancel'));
+  }
+
+  // 10. Reject invalid non-http(s) destination URL (open redirect / XSS defense)
+  {
+    const res = await fetch(`${baseUrl}/admin/api/codes/${code1.id}/destination`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ destination: 'javascript:alert(1)' }),
+    });
+    assert.equal(res.status, 400);
+  }
+
+  // 11. Set initial link on blank code -> sets destination & locks it
+  {
+    const res = await fetch(`${baseUrl}/admin/api/codes/${code1.id}/destination`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ destination: 'https://example.com/menu' }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.code.destination, 'https://example.com/menu');
+    assert.equal(body.code.locked, true);
+  }
+
+  // 12. Confirm permanence: editing while locked is rejected (409)
+  {
+    const res = await fetch(`${baseUrl}/admin/api/codes/${code1.id}/destination`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ destination: 'https://example.com/hijack' }),
+    });
+    assert.equal(res.status, 409);
+  }
+
+  // 13. Public scan of configured QR code -> 302 redirect & increments scan_count
+  {
+    const scan1 = await fetch(`${baseUrl}/q/${code1.id}`, { redirect: 'manual' });
+    assert.equal(scan1.status, 302);
+    assert.equal(scan1.headers.get('location'), 'https://example.com/menu');
+
+    const scan2 = await fetch(`${baseUrl}/q/${code1.id}`, { redirect: 'manual' });
+    assert.equal(scan2.status, 302);
+
+    const listRes = await fetch(`${baseUrl}/admin/api/codes`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    const listBody = await listRes.json();
+    const updated1 = listBody.codes.find((c) => c.id === code1.id);
+    assert.equal(updated1.scan_count, 2);
+  }
+
+  // 14. Unlock requires correct password, then PUT updates destination & relocks
+  {
+    const badUnlock = await fetch(`${baseUrl}/admin/api/codes/${code1.id}/unlock`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ password: 'wrong' }),
+    });
+    assert.equal(badUnlock.status, 403);
+
+    const goodUnlock = await fetch(`${baseUrl}/admin/api/codes/${code1.id}/unlock`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ password: 'TestAdminPassword!99' }),
+    });
+    assert.equal(goodUnlock.status, 200);
+    const unlockedBody = await goodUnlock.json();
+    assert.equal(unlockedBody.code.locked, false);
+
+    const editRes = await fetch(`${baseUrl}/admin/api/codes/${code1.id}/destination`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ destination: 'https://example.com/updated' }),
+    });
+    assert.equal(editRes.status, 200);
+    const editBody = await editRes.json();
+    assert.equal(editBody.code.destination, 'https://example.com/updated');
+    assert.equal(editBody.code.locked, true);
+
+    const scan3 = await fetch(`${baseUrl}/q/${code1.id}`, { redirect: 'manual' });
+    assert.equal(scan3.status, 302);
+    assert.equal(scan3.headers.get('location'), 'https://example.com/updated');
+  }
+
+  // 15. Download PNG, SVG, and Printable Sheet
+  {
+    const pngRes = await fetch(`${baseUrl}/admin/api/codes/${code1.id}/qr.png`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(pngRes.status, 200);
+    assert.equal(pngRes.headers.get('content-type'), 'image/png');
+    const pngBuf = Buffer.from(await pngRes.arrayBuffer());
+    assert.deepEqual(pngBuf.subarray(0, 4), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const svgRes = await fetch(`${baseUrl}/admin/api/codes/${code1.id}/qr.svg`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(svgRes.status, 200);
+    const svgText = await svgRes.text();
+    assert.ok(svgText.includes('<svg'));
+
+    const printRes = await fetch(`${baseUrl}/admin/print`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(printRes.status, 200);
+    const printHtml = await printRes.text();
+    assert.ok(printHtml.includes('#001'));
+    assert.ok(printHtml.includes('<svg'));
+  }
+
+  // 16. Delete code requires admin password and returns 404 on subsequent scan
+  {
+    const badDel = await fetch(`${baseUrl}/admin/api/codes/${code1.id}`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ password: 'wrong' }),
+    });
+    assert.equal(badDel.status, 403);
+
+    const goodDel = await fetch(`${baseUrl}/admin/api/codes/${code1.id}`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ password: 'TestAdminPassword!99' }),
+    });
+    assert.equal(goodDel.status, 200);
+
+    const afterScan = await fetch(`${baseUrl}/q/${code1.id}`);
+    assert.equal(afterScan.status, 404);
+  }
+});
+
+test('Rate limiter blocks brute-force login attempts with 429', async (t) => {
+  const { server, baseUrl } = await startTestServer({ loginMax: 2, windowMs: 60_000 });
+  t.after(() => server.close());
+
+  const jar = new CookieJar();
+  const loginPage = await fetch(`${baseUrl}/login`);
+  jar.capture(loginPage);
+  const html = await loginPage.text();
+  const csrf = html.match(/name="csrf-token" content="([^"]+)"/)[1];
+
+  for (let i = 0; i < 2; i++) {
+    const res = await fetch(`${baseUrl}/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Cookie: jar.header(),
+        'X-CSRF-Token': csrf,
+      },
+      body: JSON.stringify({ password: 'bad' }),
+    });
+    assert.equal(res.status, 401);
+  }
+
+  const blocked = await fetch(`${baseUrl}/login`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Cookie: jar.header(),
+      'X-CSRF-Token': csrf,
+    },
+    body: JSON.stringify({ password: 'bad' }),
+  });
+  assert.equal(blocked.status, 429);
+});
