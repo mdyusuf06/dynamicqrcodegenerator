@@ -21,6 +21,7 @@
 
       <div class="topbar-actions">
         <button type="button" id="themeToggleBtn" class="btn btn-secondary btn-sm">Theme</button>
+        <button type="button" id="exportCsvBtn" class="btn btn-secondary btn-sm">Export CSV</button>
         <a id="printSheetLink" href="/admin/print" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">
           Printable Sheet
         </a>
@@ -73,6 +74,14 @@
             class="input input-count"
             required
           />
+          <label for="generateName" class="sr-only">Optional name</label>
+          <input
+            id="generateName"
+            type="text"
+            maxlength="120"
+            class="input input-name"
+            placeholder="Optional name (e.g. Lobby)"
+          />
           <button type="submit" id="generateBtn" class="btn btn-primary">
             Generate blank QR codes
           </button>
@@ -113,7 +122,7 @@
       </div>
     </section>
 
-    <!-- Filter & View Controls -->
+    <!-- Filter, View & Bulk Delete Controls -->
     <section class="controls-bar">
       <div class="search-wrap">
         <label for="searchInput" class="sr-only">Search QR codes</label>
@@ -121,7 +130,7 @@
           id="searchInput"
           type="search"
           class="input"
-          placeholder="Search by #number or destination URL..."
+          placeholder="Search by #number, name, or destination URL..."
         />
       </div>
 
@@ -135,6 +144,15 @@
       <div class="view-group" role="group" aria-label="View layout">
         <button type="button" id="viewTableBtn" class="filter-pill active">Table</button>
         <button type="button" id="viewGridBtn" class="filter-pill">Grid</button>
+      </div>
+
+      <div class="bulk-danger-actions">
+        <button type="button" id="deleteSelectedBtn" class="btn btn-danger btn-sm" disabled>
+          Delete selected (0)
+        </button>
+        <button type="button" id="deleteAllBtn" class="btn btn-danger btn-sm">
+          Delete all
+        </button>
       </div>
     </section>
 
@@ -150,9 +168,20 @@
       <h3 id="modalTitle" class="heading-sm">Confirm Admin Password</h3>
       <p id="modalDescription" class="text-muted text-sm mt-1"></p>
 
+      <div id="modalWarningBanner" class="alert alert-error hidden mt-3" role="note"></div>
       <div id="modalAlert" class="alert alert-error hidden mt-3" role="alert"></div>
 
       <form id="modalForm" class="stack-md mt-4">
+        <div id="modalConfirmTextWrap" class="field hidden">
+          <label for="modalConfirmTextInput" class="label">Type DELETE ALL to confirm</label>
+          <input
+            id="modalConfirmTextInput"
+            type="text"
+            class="input mono"
+            autocomplete="off"
+            placeholder="DELETE ALL"
+          />
+        </div>
         <div class="field">
           <label for="modalPasswordInput" class="label">Admin Password</label>
           <input

@@ -24,16 +24,16 @@ The QR image itself **never changes**. You can print blank QR codes, assign dest
   - Unknown routes return a plain `404 Not Found` and never expose the dashboard.
 - **Public Scan Route (`/q/:id`)**:
   - **Configured QR**: Atomic scan count increment + immediate `302` redirect to the stored destination.
-  - **Blank QR (non-admin)**: Neutral page displaying `"This QR code is not activated yet."` with no admin links or edit controls.
+  - **Blank QR (non-admin)**: Redirects (`302`) to `/login?next=/q/:id`, then routes back to the `/q/:id` activation form upon login.
   - **Blank QR (logged-in admin)**: Mobile-friendly activation form showing the sequential code number (`#001`) with **Save** and **Cancel** buttons.
 - **Password-Protected Admin Dashboard (`/admin`)**:
   - Single-password `/login` checked with `bcrypt`, rate-limited, and backed by `httpOnly`, `sameSite: 'strict'` session cookies.
-  - Generate **1–100** blank QR codes at once using a single Supabase batch insert.
-  - Sequential number labels (`#001`, `#002`, ...) alongside unguessable 8-character random IDs.
-  - Table and Grid views, search by number/ID/URL, and filters (`All`, `Blank`, `Active`, `Locked`).
+  - Generate **1–100** blank QR codes at once (with an optional label name) using a single Supabase batch insert.
+  - Sequential number labels (`#001`, `#002`, ...) alongside editable optional names (editable anytime, even when destination is locked).
+  - Table and Grid views, search by number, name, or destination URL, and filters (`All`, `Blank`, `Active`, `Locked`).
   - **Permanence Lock**: Setting a destination locks the code read-only. Editing requires clicking **Unlock to edit** and re-entering the admin password; saving re-locks it automatically.
-  - Download individual QR codes as **PNG** or **SVG**, or open the **Printable Sheet** (`/admin/print`) to print or save a PDF grid with number labels under every QR code.
-  - Delete codes with confirmation and admin password re-entry.
+  - Download high-res **PNG** (`1200px`), vector **SVG** (`opentype.js` path labels), **Export CSV**, or open the **Printable Sheet** (`/admin/print`) showing only `#number` under each QR.
+  - Delete single, selected, or all codes with permanent-deletion warning and admin password re-entry (`DELETE ALL` text confirmation for Delete all).
 - **Security**:
   - Helmet strict CSP (`script-src 'self'`), session-bound constant-time CSRF tokens, input validation (`http:`/`https:` URLs only), no open redirects, and sanitized error responses.
 
@@ -44,7 +44,7 @@ The QR image itself **never changes**. You can print blank QR codes, assign dest
 1. Open your Supabase project (`fdpqmggzgbnmajllyvhe`) → **SQL Editor**.
 2. Paste and run the entire [`schema.sql`](./schema.sql) file.
    This creates:
-   - `public.codes` table (`id`, `number`, `destination`, `locked`, `scan_count`, `created_at`, `updated_at`)
+   - `public.codes` table (`id`, `number`, `name`, `destination`, `locked`, `scan_count`, `created_at`, `updated_at`)
    - `idx_codes_number` index
    - `set_updated_at()` trigger
    - `increment_scan(code_id text)` RPC function

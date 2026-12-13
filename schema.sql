@@ -5,12 +5,16 @@
 create table if not exists public.codes (
   id text primary key,
   number bigint generated always as identity unique not null,
+  name text null,
   destination text null,
   locked boolean not null default false,
   scan_count integer not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Migration for existing tables:
+-- alter table public.codes add column if not exists name text;
 
 -- 2. Index on sequential number for fast ordering and lookup
 create index if not exists idx_codes_number on public.codes (number);

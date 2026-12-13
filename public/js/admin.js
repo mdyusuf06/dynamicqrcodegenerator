@@ -5,11 +5,13 @@
   let currentView = 'table';
   let searchQuery = '';
   let pendingModalAction = null;
+  const selectedIds = new Set();
 
   const globalAlert = document.getElementById('globalAlert');
   const codesContainer = document.getElementById('codesContainer');
   const generateForm = document.getElementById('generateForm');
   const generateCount = document.getElementById('generateCount');
+  const generateName = document.getElementById('generateName');
   const generateBtn = document.getElementById('generateBtn');
   const manualSetForm = document.getElementById('manualSetForm');
   const manualIdentifier = document.getElementById('manualIdentifier');
@@ -18,6 +20,9 @@
   const searchInput = document.getElementById('searchInput');
   const viewTableBtn = document.getElementById('viewTableBtn');
   const viewGridBtn = document.getElementById('viewGridBtn');
+  const deleteSelectedBtn = document.getElementById('deleteSelectedBtn');
+  const deleteAllBtn = document.getElementById('deleteAllBtn');
+  const exportCsvBtn = document.getElementById('exportCsvBtn');
   const printSheetLink = document.getElementById('printSheetLink');
   const logoutBtn = document.getElementById('logoutBtn');
 
@@ -29,11 +34,17 @@
   const passwordModal = document.getElementById('passwordModal');
   const modalTitle = document.getElementById('modalTitle');
   const modalDescription = document.getElementById('modalDescription');
+  const modalWarningBanner = document.getElementById('modalWarningBanner');
   const modalAlert = document.getElementById('modalAlert');
   const modalForm = document.getElementById('modalForm');
+  const modalConfirmTextWrap = document.getElementById('modalConfirmTextWrap');
+  const modalConfirmTextInput = document.getElementById('modalConfirmTextInput');
   const modalPasswordInput = document.getElementById('modalPasswordInput');
   const modalCancelBtn = document.getElementById('modalCancelBtn');
   const modalConfirmBtn = document.getElementById('modalConfirmBtn');
+
+  const DELETE_WARNING =
+    'Warning: Deleted QR codes stop working permanently, including physical printed ones.';
 
   function esc(val) {
     return String(val ?? '')
@@ -111,21 +122,54 @@
     statScans.textContent = String(scans);
   }
 
+  function syncSelectionUi() {
+    const existingIds = new Set(
+      allCodes.map(function (c) {
+        return c.id;
+      })
+    );
+    Array.from(selectedIds).forEach(function (id) {
+      if (!existingIds.has(id)) selectedIds.delete(id);
+    });
+
+    const count = selectedIds.size;
+    if (deleteSelectedBtn) {
+      deleteSelectedBtn.textContent = 'Delete selected (' + count + ')';
+      deleteSelectedBtn.disabled = count === 0;
+    }
+    if (deleteAllBtn) {
+      deleteAllBtn.disabled = allCodes.length === 0;
+    }
+  }
+
   function getFilteredCodes() {
-    const q = searchQuery.trim().toLowerCase().replace(/^#/, '');
+    const rawQ = searchQuery.trim().toLowerCase();
+    const numQ = rawQ.replace(/^#/, '');
     return allCodes.filter(function (c) {
       const isActive = Boolean(c.destination);
       if (currentFilter === 'blank' && isActive) return false;
       if (currentFilter === 'active' && !isActive) return false;
       if (currentFilter === 'locked' && !c.locked) return false;
 
-      if (!q) return true;
+      if (!rawQ) return true;
       const numPlain = String(c.number);
       const numPadded = String(c.number).padStart(3, '0');
-      const numMatch = numPlain.includes(q) || numPadded.includes(q);
-      const destMatch = (c.destination || '').toLowerCase().includes(q);
-      return numMatch || destMatch;
+      const numMatch = numQ ? numPlain.includes(numQ) || numPadded.includes(numQ) : false;
+      const nameMatch = (c.name || '').toLowerCase().includes(rawQ);
+      const destMatch = (c.destination || '').toLowerCase().includes(rawQ);
+      return numMatch || nameMatch || destMatch;
     });
+  }
+
+  function renderNameControl(code) {
+    return (
+      '<form class="name-form" data-action="save-name" data-id="' + esc(code.id) + '">' +
+      '<input type="text" class="input input-inline-name" name="name" maxlength="120" value="' +
+      esc(code.name || '') +
+      '" placeholder="Add name..." />' +
+      '<button type="submit" class="btn btn-secondary btn-xs">Save</button>' +
+      '</form>'
+    );
   }
 
   function renderDestinationControl(code) {
@@ -173,6 +217,7 @@
   }
 
   function renderCodes() {
+    syncSelectionUi();
     const filtered = getFilteredCodes();
     if (printSheetLink) {
       printSheetLink.setAttribute('href', '/admin/print?filter=' + encodeURIComponent(currentFilter));
@@ -191,12 +236,17 @@
           const numFile = String(code.number).padStart(3, '0');
           const pngUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/qr.png';
           const svgUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/qr.svg';
+          const checkedAttr = selectedIds.has(code.id) ? ' checked' : '';
           return (
             '<article class="code-card">' +
             '<div class="code-card-top">' +
+            '<label class="code-card-title-row">' +
+            '<input type="checkbox" class="code-select-checkbox" data-id="' + esc(code.id) + '"' + checkedAttr + ' aria-label="Select ' + esc(numLabel) + '" />' +
             '<strong>' + esc(numLabel) + '</strong>' +
+            '</label>' +
             '<div>' + renderStatusBadges(code) + '</div>' +
             '</div>' +
+            renderNameControl(code) +
             '<div class="code-card-preview">' +
             '<img class="qr-thumb-lg" src="' + svgUrl + '" alt="QR ' + esc(numLabel) + '" loading="lazy" />' +
             '<div class="code-card-preview-info">' +
@@ -223,15 +273,24 @@
       return;
     }
 
+    const allVisibleSelected =
+      filtered.length > 0 &&
+      filtered.every(function (c) {
+        return selectedIds.has(c.id);
+      });
+
     const rows = filtered
       .map(function (code) {
         const numLabel = formatNumberLabel(code.number);
         const numFile = String(code.number).padStart(3, '0');
         const pngUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/qr.png';
         const svgUrl = '/admin/api/codes/' + encodeURIComponent(code.id) + '/qr.svg';
+        const checkedAttr = selectedIds.has(code.id) ? ' checked' : '';
         return (
           '<tr>' +
+          '<td><input type="checkbox" class="code-select-checkbox" data-id="' + esc(code.id) + '"' + checkedAttr + ' aria-label="Select ' + esc(numLabel) + '" /></td>' +
           '<td><strong>' + esc(numLabel) + '</strong></td>' +
+          '<td>' + renderNameControl(code) + '</td>' +
           '<td><img class="qr-thumb" src="' + svgUrl + '" alt="QR ' + esc(numLabel) + '" loading="lazy" />' +
           '<a href="/q/' + esc(code.id) + '" target="_blank" rel="noopener noreferrer" class="text-xs">Scan URL</a></td>' +
           '<td>' + renderStatusBadges(code) + '</td>' +
@@ -254,7 +313,9 @@
       '<div class="table-wrap">' +
       '<table class="qr-table">' +
       '<thead><tr>' +
+      '<th><input type="checkbox" id="selectAllCheckbox"' + (allVisibleSelected ? ' checked' : '') + ' aria-label="Select all visible codes" /></th>' +
       '<th>Number</th>' +
+      '<th>Name</th>' +
       '<th>QR Preview</th>' +
       '<th>Status</th>' +
       '<th>Destination</th>' +
@@ -282,22 +343,48 @@
     modalDescription.textContent = config.description;
     modalConfirmBtn.textContent = config.confirmText || 'Confirm';
     modalConfirmBtn.className = 'btn ' + (config.danger ? 'btn-danger' : 'btn-primary');
+
+    if (config.warningText) {
+      modalWarningBanner.textContent = config.warningText;
+      modalWarningBanner.className = 'alert alert-error mt-3';
+    } else {
+      modalWarningBanner.textContent = '';
+      modalWarningBanner.className = 'alert alert-error hidden mt-3';
+    }
+
+    if (config.requireConfirmText) {
+      modalConfirmTextWrap.classList.remove('hidden');
+      modalConfirmTextInput.required = true;
+      modalConfirmTextInput.value = '';
+    } else {
+      modalConfirmTextWrap.classList.add('hidden');
+      modalConfirmTextInput.required = false;
+      modalConfirmTextInput.value = '';
+    }
+
     modalAlert.className = 'alert alert-error hidden mt-3';
     modalAlert.textContent = '';
     modalPasswordInput.value = '';
     passwordModal.classList.remove('hidden');
-    modalPasswordInput.focus();
+    if (config.requireConfirmText) {
+      modalConfirmTextInput.focus();
+    } else {
+      modalPasswordInput.focus();
+    }
   }
 
   function closePasswordModal() {
     pendingModalAction = null;
     passwordModal.classList.add('hidden');
     modalPasswordInput.value = '';
+    modalConfirmTextInput.value = '';
+    modalConfirmTextInput.required = false;
   }
 
   generateForm.addEventListener('submit', async function (e) {
     e.preventDefault();
     const count = parseInt(generateCount.value, 10);
+    const name = generateName ? generateName.value.trim() : '';
     if (!Number.isInteger(count) || count < 1 || count > 100) {
       showGlobalAlert('Please enter a count between 1 and 100.', true);
       return;
@@ -309,12 +396,13 @@
       const data = await apiFetch('/admin/api/codes/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ count: count }),
+        body: JSON.stringify({ count: count, name: name }),
       });
       allCodes = allCodes.concat(data.codes || []);
       allCodes.sort(function (a, b) {
         return Number(a.number) - Number(b.number);
       });
+      if (generateName) generateName.value = '';
       updateStats();
       renderCodes();
       showGlobalAlert('Generated ' + (data.codes || []).length + ' blank QR code(s).', false);
@@ -410,6 +498,106 @@
     renderCodes();
   });
 
+  if (exportCsvBtn) {
+    exportCsvBtn.addEventListener('click', function () {
+      const filtered = getFilteredCodes();
+      const csvCell = function (val) {
+        const s = String(val ?? '');
+        return '"' + s.replace(/"/g, '""') + '"';
+      };
+      const lines = [
+        ['Number', 'Name', 'Status', 'Destination', 'Locked', 'Scans', 'Created'].join(','),
+      ];
+      filtered.forEach(function (c) {
+        lines.push(
+          [
+            csvCell(formatNumberLabel(c.number)),
+            csvCell(c.name || ''),
+            csvCell(c.destination ? 'Active' : 'Blank'),
+            csvCell(c.destination || ''),
+            csvCell(c.locked ? 'Yes' : 'No'),
+            csvCell(c.scan_count || 0),
+            csvCell(c.created_at || ''),
+          ].join(',')
+        );
+      });
+      const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'qr-codes.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
+  }
+
+  if (deleteSelectedBtn) {
+    deleteSelectedBtn.addEventListener('click', function () {
+      if (selectedIds.size === 0) return;
+      openPasswordModal({
+        type: 'delete-selected',
+        ids: Array.from(selectedIds),
+        title: 'Delete ' + selectedIds.size + ' selected QR code(s)?',
+        description: 'Re-enter your admin password to permanently delete the selected QR codes.',
+        warningText: DELETE_WARNING,
+        confirmText: 'Delete Selected',
+        danger: true,
+      });
+    });
+  }
+
+  if (deleteAllBtn) {
+    deleteAllBtn.addEventListener('click', function () {
+      if (allCodes.length === 0) return;
+      openPasswordModal({
+        type: 'delete-all',
+        title: 'Delete ALL QR codes?',
+        description: 'This will permanently erase every QR code record in the database.',
+        warningText: DELETE_WARNING,
+        requireConfirmText: 'DELETE ALL',
+        confirmText: 'Delete All Permanently',
+        danger: true,
+      });
+    });
+  }
+
+  codesContainer.addEventListener('change', function (e) {
+    if (e.target && e.target.id === 'selectAllCheckbox') {
+      const checked = e.target.checked;
+      getFilteredCodes().forEach(function (c) {
+        if (checked) {
+          selectedIds.add(c.id);
+        } else {
+          selectedIds.delete(c.id);
+        }
+      });
+      renderCodes();
+      return;
+    }
+
+    const cb = e.target.closest('.code-select-checkbox');
+    if (cb) {
+      const id = cb.getAttribute('data-id');
+      if (cb.checked) {
+        selectedIds.add(id);
+      } else {
+        selectedIds.delete(id);
+      }
+      syncSelectionUi();
+      const selectAll = document.getElementById('selectAllCheckbox');
+      if (selectAll) {
+        const filtered = getFilteredCodes();
+        selectAll.checked =
+          filtered.length > 0 &&
+          filtered.every(function (c) {
+            return selectedIds.has(c.id);
+          });
+      }
+    }
+  });
+
   codesContainer.addEventListener('submit', async function (e) {
     const form = e.target.closest('form[data-action]');
     if (!form) return;
@@ -417,12 +605,21 @@
 
     const action = form.getAttribute('data-action');
     const id = form.getAttribute('data-id');
-    const input = form.querySelector('input[name="destination"]');
-    const destination = input ? input.value.trim() : '';
 
     try {
       let data;
-      if (action === 'set-link') {
+      if (action === 'save-name') {
+        const nameInput = form.querySelector('input[name="name"]');
+        const nameVal = nameInput ? nameInput.value.trim() : '';
+        data = await apiFetch('/admin/api/codes/' + encodeURIComponent(id) + '/name', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: nameVal }),
+        });
+        showGlobalAlert('Name saved.', false);
+      } else if (action === 'set-link') {
+        const input = form.querySelector('input[name="destination"]');
+        const destination = input ? input.value.trim() : '';
         data = await apiFetch('/admin/api/codes/' + encodeURIComponent(id) + '/destination', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -430,6 +627,8 @@
         });
         showGlobalAlert('Link saved and code locked.', false);
       } else if (action === 'save-unlocked') {
+        const input = form.querySelector('input[name="destination"]');
+        const destination = input ? input.value.trim() : '';
         data = await apiFetch('/admin/api/codes/' + encodeURIComponent(id) + '/destination', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -478,6 +677,7 @@
         id: id,
         title: 'Delete ' + numLabel + '?',
         description: 'This permanently deletes ' + numLabel + '. Re-enter your admin password to confirm.',
+        warningText: DELETE_WARNING,
         confirmText: 'Delete Permanently',
         danger: true,
       });
@@ -513,6 +713,15 @@
 
     const password = modalPasswordInput.value;
     if (!password) return;
+
+    if (
+      pendingModalAction.requireConfirmText &&
+      modalConfirmTextInput.value.trim() !== pendingModalAction.requireConfirmText
+    ) {
+      modalAlert.textContent = 'Please type ' + pendingModalAction.requireConfirmText + ' to confirm.';
+      modalAlert.className = 'alert alert-error mt-3';
+      return;
+    }
 
     modalConfirmBtn.disabled = true;
     modalAlert.className = 'alert alert-error hidden mt-3';
@@ -564,6 +773,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ password: password }),
         });
+        selectedIds.delete(id);
         allCodes = allCodes.filter(function (c) {
           return c.id !== id;
         });
@@ -571,6 +781,39 @@
         updateStats();
         renderCodes();
         showGlobalAlert('QR code deleted.', false);
+      } else if (pendingModalAction.type === 'delete-selected') {
+        const targetIds = pendingModalAction.ids || [];
+        const data = await apiFetch('/admin/api/codes/delete-selected', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: targetIds, password: password }),
+        });
+        const deletedSet = new Set(targetIds);
+        targetIds.forEach(function (did) {
+          selectedIds.delete(did);
+        });
+        allCodes = allCodes.filter(function (c) {
+          return !deletedSet.has(c.id);
+        });
+        closePasswordModal();
+        updateStats();
+        renderCodes();
+        showGlobalAlert('Deleted ' + (data.deletedCount || targetIds.length) + ' selected QR code(s).', false);
+      } else if (pendingModalAction.type === 'delete-all') {
+        const data = await apiFetch('/admin/api/codes', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            password: password,
+            confirmText: modalConfirmTextInput.value.trim(),
+          }),
+        });
+        selectedIds.clear();
+        allCodes = [];
+        closePasswordModal();
+        updateStats();
+        renderCodes();
+        showGlobalAlert('Deleted all (' + (data.deletedCount || 0) + ') QR code(s).', false);
       }
     } catch (err) {
       modalAlert.textContent = err.message || 'Verification failed.';

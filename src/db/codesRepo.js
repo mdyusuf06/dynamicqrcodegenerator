@@ -1,5 +1,7 @@
 const { generateShortId, isValidCodeId, parseCodeNumber } = require('../utils/qr');
 
+const CODE_COLUMNS = 'id, number, name, destination, locked, scan_count, created_at, updated_at';
+
 /**
  * Data access layer for public.codes using @supabase/supabase-js.
  * Accepts either a Supabase client instance or a lazy { getClient() } provider.
@@ -24,7 +26,7 @@ function createCodesRepo(supabaseOrProvider) {
     const db = requireDb();
     const { data, error } = await db
       .from('codes')
-      .select('id, number, destination, locked, scan_count, created_at, updated_at')
+      .select(CODE_COLUMNS)
       .order('number', { ascending: true });
 
     if (error) {
@@ -37,7 +39,7 @@ function createCodesRepo(supabaseOrProvider) {
     const db = requireDb();
     const { data, error } = await db
       .from('codes')
-      .select('id, number, destination, locked, scan_count, created_at, updated_at')
+      .select(CODE_COLUMNS)
       .eq('id', id)
       .maybeSingle();
 
@@ -51,7 +53,7 @@ function createCodesRepo(supabaseOrProvider) {
     const db = requireDb();
     const { data, error } = await db
       .from('codes')
-      .select('id, number, destination, locked, scan_count, created_at, updated_at')
+      .select(CODE_COLUMNS)
       .eq('number', number)
       .maybeSingle();
 
@@ -74,9 +76,10 @@ function createCodesRepo(supabaseOrProvider) {
     return null;
   }
 
-  async function createBlankCodes(count) {
+  async function createBlankCodes(count, name = null) {
     const db = requireDb();
     const maxAttempts = 3;
+    const cleanName = typeof name === 'string' && name.trim() ? name.trim() : null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const idSet = new Set();
@@ -86,6 +89,7 @@ function createCodesRepo(supabaseOrProvider) {
 
       const rows = Array.from(idSet).map((id) => ({
         id,
+        name: cleanName,
         destination: null,
         locked: false,
         scan_count: 0,
@@ -95,7 +99,7 @@ function createCodesRepo(supabaseOrProvider) {
       const { data, error } = await db
         .from('codes')
         .insert(rows)
-        .select('id, number, destination, locked, scan_count, created_at, updated_at');
+        .select(CODE_COLUMNS);
 
       if (!error) {
         return (data || []).sort((a, b) => Number(a.number) - Number(b.number));
@@ -112,6 +116,22 @@ function createCodesRepo(supabaseOrProvider) {
     throw new Error('Failed to generate unique QR code IDs.');
   }
 
+  async function updateCodeName(id, name) {
+    const db = requireDb();
+    const cleanName = typeof name === 'string' && name.trim() ? name.trim() : null;
+    const { data, error } = await db
+      .from('codes')
+      .update({ name: cleanName })
+      .eq('id', id)
+      .select(CODE_COLUMNS)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error('Failed to update QR code name.');
+    }
+    return data || null;
+  }
+
   async function setInitialDestination(id, destination) {
     const db = requireDb();
     const { data, error } = await db
@@ -122,7 +142,7 @@ function createCodesRepo(supabaseOrProvider) {
       })
       .eq('id', id)
       .is('destination', null)
-      .select('id, number, destination, locked, scan_count, created_at, updated_at')
+      .select(CODE_COLUMNS)
       .maybeSingle();
 
     if (error) {
@@ -137,7 +157,7 @@ function createCodesRepo(supabaseOrProvider) {
       .from('codes')
       .update({ locked: false })
       .eq('id', id)
-      .select('id, number, destination, locked, scan_count, created_at, updated_at')
+      .select(CODE_COLUMNS)
       .maybeSingle();
 
     if (error) {
@@ -152,7 +172,7 @@ function createCodesRepo(supabaseOrProvider) {
       .from('codes')
       .update({ locked: true })
       .eq('id', id)
-      .select('id, number, destination, locked, scan_count, created_at, updated_at')
+      .select(CODE_COLUMNS)
       .maybeSingle();
 
     if (error) {
@@ -171,7 +191,7 @@ function createCodesRepo(supabaseOrProvider) {
       })
       .eq('id', id)
       .eq('locked', false)
-      .select('id, number, destination, locked, scan_count, created_at, updated_at')
+      .select(CODE_COLUMNS)
       .maybeSingle();
 
     if (error) {
@@ -195,6 +215,34 @@ function createCodesRepo(supabaseOrProvider) {
     return Boolean(data);
   }
 
+  async function deleteCodesByIds(ids) {
+    const db = requireDb();
+    const { data, error } = await db
+      .from('codes')
+      .delete()
+      .in('id', ids)
+      .select('id');
+
+    if (error) {
+      throw new Error('Failed to delete selected QR codes.');
+    }
+    return (data || []).length;
+  }
+
+  async function deleteAllCodes() {
+    const db = requireDb();
+    const { data, error } = await db
+      .from('codes')
+      .delete()
+      .neq('id', '')
+      .select('id');
+
+    if (error) {
+      throw new Error('Failed to delete all QR codes.');
+    }
+    return (data || []).length;
+  }
+
   async function incrementScanCount(id) {
     const db = requireDb();
     const { data, error } = await db.rpc('increment_scan', { code_id: id });
@@ -210,11 +258,14 @@ function createCodesRepo(supabaseOrProvider) {
     getCodeByNumber,
     findCodeByIdentifier,
     createBlankCodes,
+    updateCodeName,
     setInitialDestination,
     unlockCode,
     relockCode,
     updateUnlockedDestination,
     deleteCode,
+    deleteCodesByIds,
+    deleteAllCodes,
     incrementScanCount,
   };
 }

@@ -318,8 +318,13 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
         return res.status(400).json({ error: 'Count must be a whole number between 1 and 100.' });
       }
 
+      const rawName = req.body && typeof req.body.name === 'string' ? req.body.name.trim() : '';
+      if (rawName.length > 120) {
+        return res.status(400).json({ error: 'Name must be 120 characters or fewer.' });
+      }
+
       const reqBase = getRequestBaseUrl(req);
-      const created = await codesRepo.createBlankCodes(count);
+      const created = await codesRepo.createBlankCodes(count, rawName || null);
       const enriched = created.map((code) => ({
         ...code,
         qrUrl: buildQrUrl(reqBase, code.id),
@@ -580,6 +585,108 @@ function createApp({ config, codesRepo, rateLimitOptions = {} }) {
       return next(err);
     }
   });
+
+  // Update optional label name (allowed anytime, even when destination is locked)
+  app.patch('/admin/api/codes/:id/name', requireAdminApi, verifyCsrf, async (req, res, next) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!isValidCodeId(id)) {
+        return res.status(400).json({ error: 'Invalid QR code ID.' });
+      }
+
+      const rawName = req.body && typeof req.body.name === 'string' ? req.body.name.trim() : '';
+      if (rawName.length > 120) {
+        return res.status(400).json({ error: 'Name must be 120 characters or fewer.' });
+      }
+
+      const updated = await codesRepo.updateCodeName(id, rawName || null);
+      if (!updated) {
+        return res.status(404).json({ error: 'QR code not found.' });
+      }
+
+      return res.status(200).json({
+        code: {
+          ...updated,
+          qrUrl: buildQrUrl(getRequestBaseUrl(req), updated.id),
+        },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // Delete selected QR codes (requires admin password verification + CSRF)
+  app.post(
+    '/admin/api/codes/delete-selected',
+    requireAdminApi,
+    passwordActionLimiter,
+    verifyCsrf,
+    async (req, res, next) => {
+      try {
+        const rawIds = req.body && Array.isArray(req.body.ids) ? req.body.ids : [];
+        const ids = Array.from(
+          new Set(rawIds.map((v) => String(v || '').trim()).filter((v) => isValidCodeId(v)))
+        );
+
+        if (ids.length === 0) {
+          return res.status(400).json({ error: 'Select at least one valid QR code to delete.' });
+        }
+
+        const password = req.body && typeof req.body.password === 'string' ? req.body.password : '';
+        if (!password) {
+          return res.status(400).json({ error: 'Admin password is required.' });
+        }
+        if (!config.adminPasswordHash) {
+          return res.status(503).json({ error: 'Server authentication is not configured.' });
+        }
+
+        const valid = await bcrypt.compare(password, config.adminPasswordHash);
+        if (!valid) {
+          return res.status(403).json({ error: 'Incorrect admin password.' });
+        }
+
+        const deletedCount = await codesRepo.deleteCodesByIds(ids);
+        return res.status(200).json({ ok: true, deletedCount });
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  // Delete ALL QR codes (requires admin password + typing "DELETE ALL" + CSRF)
+  app.delete(
+    '/admin/api/codes',
+    requireAdminApi,
+    passwordActionLimiter,
+    verifyCsrf,
+    async (req, res, next) => {
+      try {
+        const confirmText =
+          req.body && typeof req.body.confirmText === 'string' ? req.body.confirmText.trim() : '';
+        if (confirmText !== 'DELETE ALL') {
+          return res.status(400).json({ error: 'Type DELETE ALL exactly to confirm.' });
+        }
+
+        const password = req.body && typeof req.body.password === 'string' ? req.body.password : '';
+        if (!password) {
+          return res.status(400).json({ error: 'Admin password is required.' });
+        }
+        if (!config.adminPasswordHash) {
+          return res.status(503).json({ error: 'Server authentication is not configured.' });
+        }
+
+        const valid = await bcrypt.compare(password, config.adminPasswordHash);
+        if (!valid) {
+          return res.status(403).json({ error: 'Incorrect admin password.' });
+        }
+
+        const deletedCount = await codesRepo.deleteAllCodes();
+        return res.status(200).json({ ok: true, deletedCount });
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
 
   // Delete code (requires admin password verification + CSRF)
   app.delete(

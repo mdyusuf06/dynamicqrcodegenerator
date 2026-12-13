@@ -61,6 +61,17 @@ function createMockSupabase() {
       return this;
     }
 
+    neq(col, val) {
+      this.filters.push((r) => r[col] !== val);
+      return this;
+    }
+
+    in(col, vals) {
+      const set = new Set(vals);
+      this.filters.push((r) => set.has(r[col]));
+      return this;
+    }
+
     is(col, val) {
       this.filters.push((r) => r[col] === val);
       return this;
@@ -96,6 +107,7 @@ function createMockSupabase() {
           const record = {
             id: item.id,
             number: seq,
+            name: item.name ?? null,
             destination: item.destination ?? null,
             locked: Boolean(item.locked),
             scan_count: Number(item.scan_count ?? 0),
@@ -331,7 +343,7 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
     assert.ok(csrfToken.length >= 32);
   }
 
-  // 7. Generate 3 blank QR codes in a single batch
+  // 7. Generate 3 blank QR codes in a single batch with optional name
   let codes = [];
   {
     const res = await fetch(`${baseUrl}/admin/api/codes/generate`, {
@@ -341,13 +353,15 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
         Cookie: adminJar.header(),
         'X-CSRF-Token': csrfToken,
       },
-      body: JSON.stringify({ count: 3 }),
+      body: JSON.stringify({ count: 3, name: 'Lobby Table' }),
     });
     assert.equal(res.status, 201);
     const body = await res.json();
     codes = body.codes;
     assert.equal(codes.length, 3);
     assert.equal(codes[0].number, 1);
+    assert.equal(codes[0].name, 'Lobby Table');
+    assert.equal(codes[1].name, 'Lobby Table');
     assert.equal(codes[1].number, 2);
     assert.equal(codes[2].number, 3);
     assert.match(codes[0].id, /^[A-Za-z0-9]{8}$/);
@@ -619,6 +633,99 @@ test('Full Dynamic QR Code Manager lifecycle (auth, CSRF, generate, scan, lock, 
 
     const afterScan = await fetch(`${baseUrl}/q/${code1.id}`);
     assert.equal(afterScan.status, 404);
+  }
+
+  // 17. Edit optional name on a locked code without affecting lock/destination, then test delete selected & delete all
+  {
+    // code2 is currently locked with https://example.com/two
+    const nameRes = await fetch(`${baseUrl}/admin/api/codes/${code2.id}/name`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ name: 'Front Desk VIP' }),
+    });
+    assert.equal(nameRes.status, 200);
+    const nameBody = await nameRes.json();
+    assert.equal(nameBody.code.name, 'Front Desk VIP');
+    assert.equal(nameBody.code.locked, true);
+    assert.equal(nameBody.code.destination, 'https://example.com/two');
+
+    // Confirm name is NOT printed on the SVG QR image
+    const svgRes2 = await fetch(`${baseUrl}/admin/api/codes/${code2.id}/qr.svg`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    const svgText2 = await svgRes2.text();
+    assert.ok(!svgText2.includes('Front Desk VIP'));
+
+    // Delete selected (code2)
+    const badSel = await fetch(`${baseUrl}/admin/api/codes/delete-selected`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ ids: [code2.id], password: 'wrong' }),
+    });
+    assert.equal(badSel.status, 403);
+
+    const goodSel = await fetch(`${baseUrl}/admin/api/codes/delete-selected`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ ids: [code2.id], password: 'TestAdminPassword!99' }),
+    });
+    assert.equal(goodSel.status, 200);
+    const selBody = await goodSel.json();
+    assert.equal(selBody.deletedCount, 1);
+
+    // Delete all requires typing DELETE ALL and admin password
+    const badTextAll = await fetch(`${baseUrl}/admin/api/codes`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ confirmText: 'delete', password: 'TestAdminPassword!99' }),
+    });
+    assert.equal(badTextAll.status, 400);
+
+    const badPassAll = await fetch(`${baseUrl}/admin/api/codes`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ confirmText: 'DELETE ALL', password: 'wrong' }),
+    });
+    assert.equal(badPassAll.status, 403);
+
+    const goodAll = await fetch(`${baseUrl}/admin/api/codes`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: adminJar.header(),
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ confirmText: 'DELETE ALL', password: 'TestAdminPassword!99' }),
+    });
+    assert.equal(goodAll.status, 200);
+    const allBody = await goodAll.json();
+    assert.equal(allBody.deletedCount, 1); // code3 remained
+
+    const emptyList = await fetch(`${baseUrl}/admin/api/codes`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    const emptyBody = await emptyList.json();
+    assert.deepEqual(emptyBody.codes, []);
   }
 });
 
